@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>บ้านเลขที่ 44</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;600&family=Sarabun:wght@300;400;600&family=Charmonman:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#e9e2d0;--dim:#8f8878;--blood:#b3261e;--cold:#9fd4ff;--panel:rgba(8,7,6,.78);--bg:#000}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#000}}
+:root[data-theme="dark"]{--bg:#000}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font-family:Sarabun,Kanit,Tahoma,sans-serif}
+#game{position:fixed;inset:0}
+#game canvas{display:block;width:100%;height:100%;cursor:crosshair}
+.hidden{display:none!important}
+b{color:#fff3d6;font-weight:600}
+kbd{display:inline-block;min-width:1.6em;padding:0 .4em;border:1px solid #c8bfa8;border-radius:4px;font:600 .85em Kanit,sans-serif;text-align:center;margin-right:.3em;background:rgba(255,255,255,.06)}
+
+/* ---------- menu ---------- */
+#menu{position:fixed;inset:0;display:flex;align-items:flex-start;justify-content:flex-start;padding:4vh 6vw;background:linear-gradient(90deg,rgba(0,0,0,.92) 0%,rgba(0,0,0,.75) 45%,rgba(0,0,0,.1) 100%);overflow:auto}
+#menu .wrap{max-width:620px;width:100%;margin:auto 0}
+#title{font-family:Charmonman,Kanit,serif;font-size:clamp(46px,8vw,92px);margin:0;line-height:1;color:#efe6d2;text-shadow:0 0 30px rgba(179,38,30,.55),0 0 2px #000;letter-spacing:1px;animation:flick 6s infinite}
+@keyframes flick{0%,92%,100%{opacity:1}93%{opacity:.4}94%{opacity:1}96%{opacity:.6}}
+#chapter{font-family:Kanit;font-weight:300;letter-spacing:3px;color:var(--blood);margin:8px 0 22px;font-size:15px;text-transform:uppercase}
+#intro{font-size:15.5px;line-height:1.75;color:#cfc6b2}
+.paper{margin:18px 0;padding:16px 20px 10px;background:#cfc3a3;color:#2a2116;border-radius:2px;box-shadow:0 10px 40px rgba(0,0,0,.6);transform:rotate(-.6deg);font-size:14.5px;line-height:1.6}
+.paper h3{margin:0 0 6px;font-family:Kanit;font-weight:600;font-size:16px}
+.paper b{color:#5a1208}
+.paper ol{margin:6px 0 8px;padding-left:20px}
+.controls{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px 14px;font-size:13px;color:var(--dim);margin:14px 0 20px}
+#start{font:600 18px Kanit;padding:14px 34px;background:var(--blood);color:#fff;border:0;border-radius:3px;cursor:pointer;letter-spacing:1px;box-shadow:0 0 30px rgba(179,38,30,.4)}
+#start:hover{background:#d0342a}
+.note-sm{font-size:12px;color:#6f685a;margin-top:12px}
+
+/* ---------- HUD ---------- */
+#hud{position:fixed;inset:0;pointer-events:none;font-family:Kanit,sans-serif}
+#clock{position:absolute;top:18px;right:22px;text-align:right;text-shadow:0 0 8px #000}
+#clockTime{font-size:34px;font-weight:300;letter-spacing:2px;color:#f0e6cf}
+#clockHour{font-size:13px;color:var(--blood);letter-spacing:2px}
+#room{position:absolute;top:22px;left:24px;font-size:13px;letter-spacing:2px;color:var(--dim)}
+#stats{position:absolute;left:22px;bottom:20px;width:200px;font-size:11px;color:var(--dim);letter-spacing:1px}
+.meter{height:4px;background:rgba(255,255,255,.12);margin:3px 0 9px;border-radius:2px;overflow:hidden}
+.meter i{display:block;height:100%;background:#d8cfb8;transition:width .3s}
+#sanityBar{background:#c9b48a}#sanityBar.low{background:var(--blood);animation:pulse 1s infinite}
+#batteryBar.low{background:#c07a20}
+@keyframes pulse{50%{opacity:.4}}
+#camReady{position:absolute;right:24px;bottom:22px;font-size:12px;color:#665e50;letter-spacing:1px}
+#camReady.ready{color:#e8dcc0}
+#crosshair{position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:rgba(255,245,220,.55)}
+#prompt{position:absolute;left:50%;top:calc(50% + 34px);transform:translateX(-50%);font-size:15px;opacity:0;transition:opacity .15s;text-shadow:0 0 6px #000;white-space:nowrap}
+#prompt.show{opacity:1}
+#prompt .bar{display:inline-block;width:80px;height:5px;background:rgba(255,255,255,.2);vertical-align:middle;margin-left:6px}
+#prompt .bar i{display:block;height:100%;background:#ffcf80}
+#toast{position:absolute;top:86px;left:50%;transform:translateX(-50%);background:var(--panel);padding:8px 18px;border-left:2px solid var(--blood);font-size:15px;opacity:0;transition:opacity .4s;max-width:90vw;text-align:center}
+#toast.show{opacity:1}
+#subtitle{position:absolute;left:50%;bottom:13vh;transform:translateX(-50%);font-family:Sarabun;font-size:20px;text-align:center;max-width:86vw;text-shadow:0 0 6px #000,0 0 14px #000;opacity:0;transition:opacity .5s}
+#subtitle.show{opacity:1}
+#hint{position:absolute;left:22px;bottom:110px;max-width:390px;background:var(--panel);border:1px solid rgba(255,255,255,.08);padding:12px 16px;font-family:Sarabun;font-size:14.5px;line-height:1.55;opacity:0;transform:translateY(8px);transition:all .5s}
+#hint.show{opacity:1;transform:none}
+#radio,#seek{position:absolute;top:22px;left:50%;transform:translateX(-50%);font-size:12px;letter-spacing:1px;color:#d8cfb8;text-align:center;opacity:0;transition:opacity .4s;width:180px}
+#radio.show,#seek.show{opacity:1}
+#radio{top:22px}#seek{top:60px;color:#f0d890}
+#radio.warn{color:var(--blood);animation:pulse .8s infinite}
+#seekTime{font-size:20px}
+#viewfinder{position:absolute;inset:8vh 10vw;opacity:0;transition:opacity .15s}
+#viewfinder.show{opacity:1}
+#viewfinder i{position:absolute;width:40px;height:40px;border:2px solid rgba(255,255,255,.7)}
+#viewfinder i:nth-child(1){left:0;top:0;border-right:0;border-bottom:0}
+#viewfinder i:nth-child(2){right:0;top:0;border-left:0;border-bottom:0}
+#viewfinder i:nth-child(3){left:0;bottom:0;border-right:0;border-top:0}
+#viewfinder i:nth-child(4){right:0;bottom:0;border-left:0;border-top:0}
+#viewfinder span{position:absolute;left:12px;bottom:-28px;font-size:12px;letter-spacing:2px;color:#ffdc9a}
+#lids{position:absolute;inset:0;background:radial-gradient(ellipse at center,#000 40%,#000 100%);opacity:0}
+#shot{position:absolute;inset:0;border:0 solid #fff;opacity:0}
+#shot.show{animation:shot .5s}
+@keyframes shot{0%{opacity:1;border-width:30px}100%{opacity:0;border-width:0}}
+#debug{position:absolute;left:8px;top:48px;font:11px monospace;color:#7f7}
+
+/* ---------- overlays ---------- */
+.overlay{position:fixed;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.72);padding:20px;overflow:auto}
+.card{max-width:640px;width:100%;background:rgba(10,9,8,.92);border:1px solid rgba(255,255,255,.07);padding:28px 30px;font-size:15.5px;line-height:1.7}
+.card h2{font-family:Kanit;font-weight:400;margin:0 0 10px;font-size:28px}
+.card button{font:600 15px Kanit;padding:11px 26px;margin-top:16px;background:#2a2520;color:var(--ink);border:1px solid #4a4236;cursor:pointer;border-radius:2px}
+.card button:hover{background:#3a332a}
+#note .card{background:#cfc3a3;color:#2a2116;transform:rotate(-.4deg);box-shadow:0 20px 60px #000}
+#note .card b{color:#5a1208}
+#note h2{color:#2a2116}
+#note .sign{text-align:right;font-style:italic}
+#note .dim{color:#6a5e48;font-size:13.5px}
+#end.dead .card{border-color:rgba(179,38,30,.4)}
+#end.dead h2{color:var(--blood);font-size:40px}
+#end.win h2{color:#f0d6a0;font-size:36px}
+#endLine{font-style:italic;color:#b8ad96;margin-bottom:12px}
+.tip{background:rgba(255,255,255,.04);padding:10px 14px;border-left:2px solid #c9b48a}
+.big{font-family:Charmonman,Kanit;font-size:40px;margin:0;color:#ffd9a0}
+.twist{font-size:19px;color:#ffe2b8;text-align:center;margin:20px 0}
+.dim{color:#8f8878}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:16px;text-align:center;font-size:11.5px;color:var(--dim)}
+.stats span{display:block;font:300 26px Kanit;color:var(--ink)}
+@media (max-width:600px){.stats{grid-template-columns:repeat(2,1fr)}#menu{padding:24px 16px}#hint{left:16px;right:16px;max-width:none}#clockTime{font-size:26px}}
+</style>
+</head>
+<body>
+<div id="game"></div>
+
+<div id="menu">
+  <div class="wrap">
+    <h1 id="title"></h1>
+    <div id="chapter"></div>
+    <div id="intro"></div>
+    <div class="paper"><h3>กฎการเฝ้าบ้าน</h3><ol id="rules"></ol></div>
+    <div class="controls">
+      <div><kbd>WASD</kbd> เดิน &nbsp;<kbd>Shift</kbd> วิ่ง</div>
+      <div><kbd>เมาส์</kbd> หันมอง</div>
+      <div><kbd>คลิกซ้าย</kbd>/<kbd>Q</kbd> ถ่ายรูป</div>
+      <div><kbd>คลิกขวา</kbd> เล็งกล้อง</div>
+      <div><kbd>E</kbd> ใช้งาน / ค้าง E</div>
+      <div><kbd>F</kbd> ไฟฉาย</div>
+      <div><kbd>SPACE</kbd> ค้าง = หลับตา</div>
+      <div><kbd>Esc</kbd> พักเกม</div>
+    </div>
+    <button id="start">เริ่มเฝ้าบ้าน — 00:00</button>
+    <div class="note-sm">🎧 แนะนำให้ใส่หูฟัง • เล่นบนคอมพิวเตอร์ (คีย์บอร์ด + เมาส์) • ใช้เวลาประมาณ 10 นาที</div>
+  </div>
+</div>
+
+<div id="hud" class="hidden">
+  <div id="lids"></div>
+  <div id="shot"></div>
+  <div id="room"></div>
+  <div id="clock"><div id="clockTime">00:00</div><div id="clockHour">เที่ยงคืน</div></div>
+  <div id="radio">📻 คลื่นวิทยุ<div class="meter"><i id="radioBar"></i></div></div>
+  <div id="seek">🙈 ซ่อนหา<div id="seekTime">0</div></div>
+  <div id="crosshair"></div>
+  <div id="prompt"></div>
+  <div id="toast"></div>
+  <div id="subtitle"></div>
+  <div id="hint"></div>
+  <div id="viewfinder"><i></i><i></i><i></i><i></i><span>● FILM</span></div>
+  <div id="stats">สติ<div class="meter"><i id="sanityBar" style="width:100%"></i></div>ไฟฉาย<div class="meter"><i id="batteryBar" style="width:100%"></i></div></div>
+  <div id="camReady">📷 แฟลชพร้อม</div>
+  <div id="debug"></div>
+</div>
+
+<div id="pause" class="overlay hidden"><div class="card"><h2>พักเกม</h2><p>เวลาในบ้านหยุดเดินชั่วคราว... แต่พวกเขายังรออยู่</p><button id="resume">กลับไปเฝ้าบ้าน</button></div></div>
+<div id="note" class="overlay hidden"><div class="card"><h2 id="noteTitle"></h2><div id="noteBody"></div><button id="noteClose">วางกระดาษ (E)</button><p class="dim" style="font-size:12px">* เวลายังเดินอยู่ขณะอ่าน</p></div></div>
+<div id="end" class="overlay hidden"><div class="card"><h2 id="endTitle"></h2><div id="endLine"></div><div id="endBody"></div><button id="restart">เริ่มคืนใหม่</button></div></div>
+
+<script>/*GAME*/</script>
+</body>
+</html>
