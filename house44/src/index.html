@@ -2,7 +2,10 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
 <title>บ้านเลขที่ 44</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;600&family=Sarabun:wght@300;400;600&family=Charmonman:wght@700&display=swap" rel="stylesheet">
@@ -11,7 +14,7 @@
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#000}}
 :root[data-theme="dark"]{--bg:#000}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font-family:Sarabun,Kanit,Tahoma,sans-serif}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;background:var(--bg);color:var(--ink);font-family:Sarabun,Kanit,Tahoma,sans-serif}
 #game{position:fixed;inset:0}
 #game canvas{display:block;width:100%;height:100%;cursor:crosshair}
 .hidden{display:none!important}
@@ -79,7 +82,7 @@ kbd{display:inline-block;min-width:1.6em;padding:0 .4em;border:1px solid #c8bfa8
 #debug{position:absolute;left:8px;top:48px;font:11px monospace;color:#7f7}
 
 /* ---------- overlays ---------- */
-.overlay{position:fixed;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.72);padding:20px;overflow:auto}
+.overlay{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:rgba(0,0,0,.72);padding:20px;overflow:auto}
 .card{max-width:640px;width:100%;background:rgba(10,9,8,.92);border:1px solid rgba(255,255,255,.07);padding:28px 30px;font-size:15.5px;line-height:1.7}
 .card h2{font-family:Kanit;font-weight:400;margin:0 0 10px;font-size:28px}
 .card button{font:600 15px Kanit;padding:11px 26px;margin-top:16px;background:#2a2520;color:var(--ink);border:1px solid #4a4236;cursor:pointer;border-radius:2px}
@@ -100,6 +103,67 @@ kbd{display:inline-block;min-width:1.6em;padding:0 .4em;border:1px solid #c8bfa8
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:16px;text-align:center;font-size:11.5px;color:var(--dim)}
 .stats span{display:block;font:300 26px Kanit;color:var(--ink)}
 @media (max-width:600px){.stats{grid-template-columns:repeat(2,1fr)}#menu{padding:24px 16px}#hint{left:16px;right:16px;max-width:none}#clockTime{font-size:26px}}
+
+/* ---------- touch controls ---------- */
+.ctl-touch{display:none}
+body.touch .ctl-desk{display:none}
+body.touch .ctl-touch{display:grid}
+body.touch .note-sm.ctl-touch{display:block}
+#moveHint,#lookHint{animation:fadeHint 1.5s 25s forwards}
+@keyframes fadeHint{to{opacity:0}}
+#touch{position:fixed;inset:0;display:none;touch-action:none;z-index:5}
+body.touch.playing #touch{display:block}
+.tb{position:absolute;display:grid;place-items:center;border-radius:50%;background:rgba(20,17,14,.42);border:1.5px solid rgba(240,228,200,.28);color:#f0e6cf;font:600 13px Kanit,sans-serif;backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);touch-action:none;transition:transform .08s,background .15s,opacity .2s}
+.tb span{font-size:24px;line-height:1}
+.tb small{position:absolute;bottom:-17px;font-size:10px;letter-spacing:1px;color:rgba(240,228,200,.6);white-space:nowrap;font-weight:400}
+.tb.down{transform:scale(.9);background:rgba(240,228,200,.25)}
+.tb.on{border-color:#ffd58a;color:#ffd58a}
+#tPhoto{width:84px;height:84px;right:calc(22px + env(safe-area-inset-right,0px));bottom:calc(30px + env(safe-area-inset-bottom,0px));--cd:0;background:conic-gradient(rgba(0,0,0,.55) calc(var(--cd)*360deg),rgba(20,17,14,.42) 0);border-width:2px}
+#tPhoto span{font-size:32px}
+#tUse{width:68px;height:68px;right:calc(124px + env(safe-area-inset-right,0px));bottom:calc(26px + env(safe-area-inset-bottom,0px));opacity:.45}
+#tUse.ready{opacity:1;border-color:#ffd58a;background:rgba(255,200,110,.22);animation:usePulse 1.2s infinite}
+@keyframes usePulse{50%{box-shadow:0 0 0 8px rgba(255,213,138,.12)}}
+#tEye{width:62px;height:62px;right:calc(34px + env(safe-area-inset-right,0px));bottom:calc(138px + env(safe-area-inset-bottom,0px))}
+#tEye.down{background:rgba(120,170,230,.35);border-color:var(--cold)}
+#tAim{width:50px;height:50px;right:calc(120px + env(safe-area-inset-right,0px));bottom:calc(118px + env(safe-area-inset-bottom,0px))}
+#tRun{width:50px;height:50px;left:calc(22px + env(safe-area-inset-left,0px));bottom:calc(30px + env(safe-area-inset-bottom,0px))}
+#tFlash{width:46px;height:46px;right:calc(20px + env(safe-area-inset-right,0px));top:calc(84px + env(safe-area-inset-top,0px))}
+#tPause{width:40px;height:40px;left:calc(14px + env(safe-area-inset-left,0px));top:calc(12px + env(safe-area-inset-top,0px))}
+#tPause span,#tFlash span,#tAim span,#tRun span{font-size:18px}
+#stickBase,#stickKnob{position:absolute;left:0;top:0;border-radius:50%;pointer-events:none;opacity:0;transition:opacity .15s}
+#stickBase{width:120px;height:120px;border:2px solid rgba(240,228,200,.25);background:radial-gradient(circle,rgba(240,228,200,.06),rgba(0,0,0,.25))}
+#stickKnob{width:52px;height:52px;background:rgba(240,228,200,.35);border:1.5px solid rgba(240,228,200,.6)}
+#stickBase.on,#stickKnob.on{opacity:1}
+#lookHint{position:absolute;right:24%;top:64%;font:300 12px Kanit;color:rgba(240,228,200,.25);letter-spacing:2px;pointer-events:none}
+#moveHint{position:absolute;left:12%;bottom:30%;font:300 12px Kanit;color:rgba(240,228,200,.25);letter-spacing:2px;pointer-events:none}
+/* HUD re-layout for touch */
+body.touch #stats{top:calc(54px + env(safe-area-inset-top,0px));bottom:auto;left:calc(16px + env(safe-area-inset-left,0px));width:140px;font-size:10px}
+body.touch #room{left:calc(64px + env(safe-area-inset-left,0px));top:calc(22px + env(safe-area-inset-top,0px))}
+body.touch #clock{top:calc(10px + env(safe-area-inset-top,0px));right:calc(18px + env(safe-area-inset-right,0px))}
+body.touch #clockTime{font-size:24px}
+body.touch #camReady{display:none}
+body.touch #hint{left:auto;right:auto;left:50%;transform:translateX(-50%);top:calc(96px + env(safe-area-inset-top,0px));bottom:auto;max-width:min(520px,62vw);font-size:13px;padding:9px 13px}
+body.touch #hint.show{transform:translateX(-50%)}
+body.touch #subtitle{bottom:calc(20px + env(safe-area-inset-bottom,0px));font-size:16px;max-width:52vw}
+body.touch #toast{top:calc(52px + env(safe-area-inset-top,0px));font-size:13px}
+body.touch #radio{top:calc(10px + env(safe-area-inset-top,0px))}
+body.touch #seek{top:calc(44px + env(safe-area-inset-top,0px))}
+body.touch #prompt{font-size:14px;top:calc(50% + 26px)}
+body.touch #viewfinder{inset:12vh 22vw 22vh}
+body.touch .card{padding:20px 18px;font-size:14.5px}
+body.touch #menu{padding:calc(16px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 16px max(16px,env(safe-area-inset-left,0px));background:rgba(0,0,0,.82)}
+body.touch #title{font-size:clamp(40px,11vw,72px)}
+body.touch .paper{font-size:13.5px}
+@media (max-height:430px){body.touch #intro{font-size:13.5px;line-height:1.6}body.touch #chapter{margin:4px 0 10px}}
+#rotate{position:fixed;inset:0;z-index:50;display:none;place-items:center;text-align:center;background:#000;color:var(--ink);font-family:Kanit;padding:24px}
+#rotate .ph{font-size:54px;display:inline-block;animation:rot 2s ease-in-out infinite}
+@keyframes rot{0%,30%{transform:rotate(0)}60%,100%{transform:rotate(-90deg)}}
+#rotate button{margin-top:18px;font:400 14px Kanit;padding:10px 20px;background:transparent;color:var(--dim);border:1px solid #3a342c;border-radius:3px}
+@media (orientation:portrait){body.touch.playing:not(.portrait-ok) #rotate{display:grid}}
+@media (orientation:portrait){body.touch #tEye{bottom:calc(150px + env(safe-area-inset-bottom,0px))}body.touch #subtitle{max-width:86vw;bottom:calc(150px + env(safe-area-inset-bottom,0px))}body.touch #hint{max-width:88vw;top:calc(120px + env(safe-area-inset-top,0px))}}
+#title{padding-top:.18em;line-height:1.12}
+body.touch #start{position:sticky;bottom:calc(10px + env(safe-area-inset-bottom,0px));z-index:2;width:100%;max-width:360px}
+@media (prefers-reduced-motion:reduce){#tUse.ready{animation:none}#rotate .ph{animation:none}}
 </style>
 </head>
 <body>
@@ -111,7 +175,15 @@ kbd{display:inline-block;min-width:1.6em;padding:0 .4em;border:1px solid #c8bfa8
     <div id="chapter"></div>
     <div id="intro"></div>
     <div class="paper"><h3>กฎการเฝ้าบ้าน</h3><ol id="rules"></ol></div>
-    <div class="controls">
+    <div class="controls ctl-touch">
+      <div>👈 นิ้วซ้าย = เดิน (ดันสุด = วิ่ง)</div>
+      <div>👉 ลากจอขวา = หันมอง</div>
+      <div>📷 ถ่ายรูป • 🎯 เล็ง/ซูม</div>
+      <div>✋ ใช้งาน (ค้าง = หมุนวิทยุ)</div>
+      <div>👁 ค้าง = หลับตา</div>
+      <div>🔦 ไฟฉาย • ⏸ พักเกม</div>
+    </div>
+    <div class="controls ctl-desk">
       <div><kbd>WASD</kbd> เดิน &nbsp;<kbd>Shift</kbd> วิ่ง</div>
       <div><kbd>เมาส์</kbd> หันมอง</div>
       <div><kbd>คลิกซ้าย</kbd>/<kbd>Q</kbd> ถ่ายรูป</div>
@@ -122,7 +194,8 @@ kbd{display:inline-block;min-width:1.6em;padding:0 .4em;border:1px solid #c8bfa8
       <div><kbd>Esc</kbd> พักเกม</div>
     </div>
     <button id="start">เริ่มเฝ้าบ้าน — 00:00</button>
-    <div class="note-sm">🎧 แนะนำให้ใส่หูฟัง • เล่นบนคอมพิวเตอร์ (คีย์บอร์ด + เมาส์) • ใช้เวลาประมาณ 10 นาที</div>
+    <div class="note-sm ctl-desk">🎧 แนะนำให้ใส่หูฟัง • เล่นได้ทั้งคอมพิวเตอร์และมือถือ • ใช้เวลาประมาณ 10 นาที</div>
+    <div class="note-sm ctl-touch">🎧 ใส่หูฟังจะน่ากลัวขึ้นมาก (เสียงบอกทิศได้) • หมุนจอเป็นแนวนอน • เปิดเสียง (ปิดโหมดเงียบ)</div>
   </div>
 </div>
 
@@ -143,6 +216,19 @@ kbd{display:inline-block;min-width:1.6em;padding:0 .4em;border:1px solid #c8bfa8
   <div id="camReady">📷 แฟลชพร้อม</div>
   <div id="debug"></div>
 </div>
+
+<div id="touch">
+  <div id="moveHint">เดิน</div><div id="lookHint">ลากเพื่อหันมอง</div>
+  <div id="stickBase"></div><div id="stickKnob"></div>
+  <div class="tb" id="tPhoto"><span>📷</span><small>ถ่ายรูป</small></div>
+  <div class="tb" id="tUse"><span>✋</span><small>ใช้งาน</small></div>
+  <div class="tb" id="tEye"><span>👁</span><small>หลับตา</small></div>
+  <div class="tb" id="tAim"><span>🎯</span><small>เล็ง</small></div>
+  <div class="tb" id="tRun"><span>🏃</span><small>วิ่ง</small></div>
+  <div class="tb on" id="tFlash"><span>🔦</span></div>
+  <div class="tb" id="tPause"><span style="font-size:13px;letter-spacing:-1px">❚❚</span></div>
+</div>
+<div id="rotate"><div><div class="ph">📱</div><p>หมุนมือถือเป็น<b>แนวนอน</b><br>เพื่อเล่นได้เต็มจอและกดปุ่มสะดวกที่สุด</p><button id="rotateOk">เล่นแนวตั้งต่อ</button></div></div>
 
 <div id="pause" class="overlay hidden"><div class="card"><h2>พักเกม</h2><p>เวลาในบ้านหยุดเดินชั่วคราว... แต่พวกเขายังรออยู่</p><button id="resume">กลับไปเฝ้าบ้าน</button></div></div>
 <div id="note" class="overlay hidden"><div class="card"><h2 id="noteTitle"></h2><div id="noteBody"></div><button id="noteClose">วางกระดาษ (E)</button><p class="dim" style="font-size:12px">* เวลายังเดินอยู่ขณะอ่าน</p></div></div>

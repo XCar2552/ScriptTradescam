@@ -11,6 +11,7 @@ import { AnomalyManager } from './anomalies.js';
 import { Grandma, Boy, Mother, Father, scareModel } from './entities.js';
 import { STORY, NOTES, DEATHS } from './story.js';
 import * as TX from './textures.js';
+import { TouchControls, detectTouch, adaptText } from './touch.js';
 
 const HOUR_LEN = 120;     // วินาทีจริงต่อ 1 ชั่วโมงในเกม (5 ชม. = 10 นาที)
 const END_HOUR = 5;
@@ -68,8 +69,14 @@ class Game {
     this.stats = { photos: 0, wrong: 0 };
 
     // renderer
+    this.isTouch = detectTouch();
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-    r.setPixelRatio(Math.min(window.devicePixelRatio, DEBUG ? 1 : 1.5));
+    // adaptive resolution: start sensible for the device, then follow the real frame rate
+    this.maxPR = Math.min(window.devicePixelRatio || 1, this.isTouch ? 1.35 : 1.5);
+    this.minPR = 0.6;
+    this.pr = DEBUG ? 1 : Math.min(this.maxPR, this.isTouch ? 1.0 : 1.25);
+    this.perf = { t: 0, n: 0, cool: 3 };
+    r.setPixelRatio(this.pr);
     r.setSize(innerWidth, innerHeight);
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.25;
@@ -84,11 +91,12 @@ class Game {
     scene.add(cam);
 
     this.world = new World(scene);
+    if (this.isTouch) this.world.moon.shadow.mapSize.set(1024, 1024);
     this.audio = new AudioEngine();
 
     // flashlight
     const fl = this.flash = new THREE.SpotLight(0xfff0d8, 26, 20, 0.44, 0.55, 1.5);
-    fl.castShadow = true; fl.shadow.mapSize.set(1024, 1024); fl.shadow.bias = -0.0006; fl.shadow.normalBias = 0.02;
+    fl.castShadow = true; fl.shadow.mapSize.set(this.isTouch ? 512 : 1024, this.isTouch ? 512 : 1024); fl.shadow.bias = -0.0006; fl.shadow.normalBias = 0.02;
     fl.shadow.camera.near = 0.1; fl.shadow.camera.far = 20;
     scene.add(fl); scene.add(fl.target);
     this.flashDir = new THREE.Vector3(0, 0, -1);
@@ -108,6 +116,8 @@ class Game {
 
     this.placeNotes();
     this.setupPost();
+    this.touch = new TouchControls(this);
+    if (this.isTouch) this.touch.enable();
     this.setupInput();
     this.setupUI();
 
@@ -143,6 +153,25 @@ class Game {
     c.addPass(new OutputPass());
     this.final = new ShaderPass(FinalShader);
     c.addPass(this.final);
+  }
+
+  setPR(pr) {
+    this.pr = pr;
+    this.renderer.setPixelRatio(pr);
+    this.composer.setPixelRatio(pr);
+    this.resize();
+  }
+
+  adaptPerf(dt) {
+    const P = this.perf;
+    if (this.state !== 'play' || DEBUG) { P.t = 0; P.n = 0; return; }
+    P.t += dt; P.n++;
+    P.cool -= dt;
+    if (P.t < 2) return;
+    const fps = P.n / P.t; P.t = 0; P.n = 0;
+    if (P.cool > 0) return;
+    if (fps < 42 && this.pr > this.minPR + 0.01) { this.setPR(Math.max(this.minPR, this.pr - 0.15)); P.cool = 2.5; if (this.pr <= 0.8) this.bloom.enabled = fps > 30; }
+    else if (fps > 58 && this.pr < this.maxPR - 0.01) { this.setPR(Math.min(this.maxPR, this.pr + 0.1)); P.cool = 6; this.bloom.enabled = true; }
   }
 
   resize() {
@@ -197,10 +226,14 @@ class Game {
       const locked = document.pointerLockElement === el;
       if (!locked && this.state === 'play' && !this.dragMode) this.pause();
     });
+    // switch to touch controls the first time the screen is touched (e.g. touchscreen laptops)
+    addEventListener('touchstart', () => { if (!this.touch.enabled) { this.touch.enable(); this.applyTouchText(); if (document.pointerLockElement) document.exitPointerLock(); } }, { passive: true });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && this.state === 'play') this.pause(); });
     document.addEventListener('pointerlockerror', () => { this.dragMode = true; this.toast('โหมดลากเมาส์: ลากเพื่อหันมอง • คลิกสั้นๆ / Q = ถ่ายรูป'); });
   }
 
   lockPointer() {
+    if (this.touch.enabled) return;
     const el = this.renderer.domElement;
     try {
       const p = el.requestPointerLock && el.requestPointerLock();
@@ -217,6 +250,30 @@ class Game {
     $('resume').onclick = () => this.resume();
     $('restart').onclick = () => location.reload();
     $('noteClose').onclick = () => this.closeNote();
+    $('rotateOk').onclick = () => document.body.classList.add('portrait-ok');
+    if (this.touch.enabled) this.applyTouchText();
+  }
+
+  applyTouchText() {
+    $('rules').innerHTML = STORY.rules.map(r => `<li>${adaptText(r)}</li>`).join('');
+  }
+
+  T(msg) { return this.touch && this.touch.enabled ? adaptText(msg) : msg; }
+
+  enterMobileMode() {
+    // best effort: fullscreen + landscape + keep the screen awake (each may be refused)
+    try {
+      const el = document.documentElement;
+      const fs = el.requestFullscreen || el.webkitRequestFullscreen;
+      const p = fs && fs.call(el, { navigationUI: 'hide' });
+      const lock = () => { try { const o = screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape'); o && o.catch && o.catch(() => {}); } catch (e) { /* unsupported */ } };
+      if (p && p.then) p.then(lock).catch(() => {}); else lock();
+    } catch (e) { /* unsupported */ }
+    this.requestWake();
+  }
+
+  requestWake() {
+    try { navigator.wakeLock && navigator.wakeLock.request('screen').then(w => { this.wake = w; }).catch(() => {}); } catch (e) { /* unsupported */ }
   }
 
   // ------------------------------------------------------------------ flow
@@ -225,20 +282,23 @@ class Game {
     $('menu').classList.add('hidden');
     $('hud').classList.remove('hidden');
     this.state = 'play';
-    this.lockPointer();
+    document.body.classList.add('playing');
+    if (this.touch.enabled) this.enterMobileMode(); else this.lockPointer();
     this.player.yaw = 0; this.player.pitch = -0.05;
     this.audio.bell(this.world.refs.clock.pos, 1);
-    setTimeout(() => this.hint('start', 'เที่ยงคืนแล้ว... <b>จำหน้าตาของในบ้านไว้ให้ดี</b> ถ้ามีอะไรเปลี่ยนไป ให้<b>ถ่ายรูป</b> (คลิกซ้าย / Q)<br>WASD เดิน • Shift วิ่ง • F ไฟฉาย • E ใช้งาน • คลิกขวาค้าง = เล็งกล้อง'), 1500);
+    setTimeout(() => this.hint('start', this.touch.enabled
+      ? 'เที่ยงคืนแล้ว... <b>จำหน้าตาของในบ้านไว้ให้ดี</b> ถ้ามีอะไรเปลี่ยนไป ให้<b>ถ่ายรูป</b> (ปุ่ม 📷)<br>นิ้วซ้าย = เดิน (ดันสุดหรือกด 🏃 = วิ่ง) • ลากจอขวา = หันมอง • ✋ ใช้งาน • 👁 ค้าง = หลับตา'
+      : 'เที่ยงคืนแล้ว... <b>จำหน้าตาของในบ้านไว้ให้ดี</b> ถ้ามีอะไรเปลี่ยนไป ให้<b>ถ่ายรูป</b> (คลิกซ้าย / Q)<br>WASD เดิน • Shift วิ่ง • F ไฟฉาย • E ใช้งาน • คลิกขวาค้าง = เล็งกล้อง'), 1500);
     setTimeout(() => this.hint('radio', 'เสียงเพลงจาก<b>วิทยุ</b>มุมห้อง... ห้ามให้มันเงียบ (ค้าง E ที่วิทยุเพื่อหมุนคลื่น)<br>อ่าน<b>กฎการเฝ้าบ้าน</b>ได้ที่โต๊ะกลาง'), 12000);
   }
 
-  pause() { if (this.state !== 'play') return; this.state = 'paused'; $('pause').classList.remove('hidden'); if (this.audio.started) this.audio.ctx.suspend(); }
-  resume() { $('pause').classList.add('hidden'); this.state = 'play'; if (this.audio.started) this.audio.ctx.resume(); this.lockPointer(); }
+  pause() { if (this.state !== 'play') return; this.state = 'paused'; this.touch.reset(); this.keys = {}; $('pause').classList.remove('hidden'); if (this.audio.started) this.audio.ctx.suspend(); }
+  resume() { $('pause').classList.add('hidden'); this.state = 'play'; if (this.audio.started) this.audio.ctx.resume(); this.lockPointer(); if (this.touch.enabled) this.requestWake(); }
 
   openNote(id) {
     this.state = 'reading';
     $('noteTitle').innerHTML = NOTES[id].title;
-    $('noteBody').innerHTML = NOTES[id].body();
+    $('noteBody').innerHTML = this.T(NOTES[id].body());
     $('note').classList.remove('hidden');
     this.audio.click(0.2);
   }
@@ -290,17 +350,17 @@ class Game {
 
   // ------------------------------------------------------------------ UI messages
   toast(msg) {
-    const t = $('toast'); t.innerHTML = msg; t.classList.add('show');
+    const t = $('toast'); t.innerHTML = this.T(msg); t.classList.add('show');
     clearTimeout(this._toastT); this._toastT = setTimeout(() => t.classList.remove('show'), 3200);
   }
   subtitle(msg, dur = 3) {
-    const s = $('subtitle'); s.innerHTML = msg; s.classList.add('show');
+    const s = $('subtitle'); s.innerHTML = this.T(msg); s.classList.add('show');
     clearTimeout(this._subT); this._subT = setTimeout(() => s.classList.remove('show'), dur * 1000);
   }
   hint(id, msg) {
     if (this.hintsShown.has(id)) return;
     this.hintsShown.add(id);
-    const h = $('hint'); h.innerHTML = msg; h.classList.add('show');
+    const h = $('hint'); h.innerHTML = this.T(msg); h.classList.add('show');
     clearTimeout(this._hintT); this._hintT = setTimeout(() => h.classList.remove('show'), 9000);
   }
 
@@ -315,6 +375,7 @@ class Game {
     if (this.photoCD > 0) { this.toast('แฟลชกำลังชาร์จ...'); return; }
     this.photoCD = 2.4; this.flashT = 0.18; this.stats.photos++;
     this.audio.shutter();
+    this.touch.haptic(25);
     $('shot').classList.remove('show'); void $('shot').offsetWidth; $('shot').classList.add('show');
     setTimeout(() => {
       if (this.grandma.onPhoto()) { this.audio.resolved(); return; }
@@ -345,6 +406,7 @@ class Game {
     m.traverse(o => { if (o.isMesh) { o.frustumCulled = false; } });
     this.scareObj = { group: g, t: 0, lethal, z: off[1] };
     this.audio.scream(lethal ? 0.9 : 0.6);
+    this.touch.haptic(lethal ? [300, 80, 500] : [150, 60, 200]);
     this.post.red = 0.5;
   }
 
@@ -360,11 +422,12 @@ class Game {
 
   gameOver() {
     this.state = 'dead';
+    document.body.classList.remove('playing'); this.touch.reset();
     if (document.pointerLockElement) document.exitPointerLock();
     const d = DEATHS[this.deathBy] || DEATHS.sanity;
     $('endTitle').innerHTML = d.title;
     $('endLine').innerHTML = d.line;
-    $('endBody').innerHTML = `<p>คุณรอดมาได้ถึง <b>${this.clockText()}</b></p><p class="tip">💡 ${d.tip}</p>${this.statsHTML()}`;
+    $('endBody').innerHTML = `<p>คุณรอดมาได้ถึง <b>${this.clockText()}</b></p><p class="tip">💡 ${this.T(d.tip)}</p>${this.statsHTML()}`;
     $('end').classList.remove('hidden'); $('end').classList.add('dead');
     $('hud').classList.add('hidden');
     if (this.audio.started) this.audio.master.gain.setTargetAtTime(0.25, this.audio.t, 1);
@@ -372,6 +435,7 @@ class Game {
 
   win() {
     this.state = 'win';
+    document.body.classList.remove('playing'); this.touch.reset();
     this.time = END_HOUR * HOUR_LEN;
     if (document.pointerLockElement) document.exitPointerLock();
     this.father.radio && this.father.radio.kill();
@@ -415,13 +479,20 @@ class Game {
       if (k.KeyA || k.ArrowLeft) mx -= 1;
       if (k.KeyD || k.ArrowRight) mx += 1;
     }
-    const run = k.ShiftLeft || k.ShiftRight;
+    let run = k.ShiftLeft || k.ShiftRight;
+    let amount = 1;
+    const tm = this.touch.move;
+    if (!closing && tm.mag > 0.02 && !mx && !mz) {
+      mx = tm.x; mz = tm.z; amount = Math.min(1, tm.mag);
+      if (tm.mag > 1.2 || (this.touch.runLock && tm.mag > 0.5)) run = true;
+    }
     const speed = this.aiming ? 1.2 : run ? 3.5 : 2.0;
     const len = Math.hypot(mx, mz);
     const target = new THREE.Vector3();
     if (len > 0) {
       const sy = Math.sin(P.yaw), cy = Math.cos(P.yaw);
-      target.set((mx * cy + mz * sy) / len * speed, 0, (-mx * sy + mz * cy) / len * speed);
+      const v = speed * amount / len;
+      target.set((mx * cy + mz * sy) * v, 0, (-mx * sy + mz * cy) * v);
     }
     P.vel.lerp(target, Math.min(1, dt * 9));
     const pos = P.pos;
@@ -476,7 +547,7 @@ class Game {
     this.focus = best;
     const pr = $('prompt');
     if (best && this.state === 'play' && !this.eyesClosed) {
-      let txt = `<kbd>E</kbd> ${best.prompt()}`;
+      let txt = this.touch.enabled ? `✋ ${adaptText(best.prompt())}` : `<kbd>E</kbd> ${best.prompt()}`;
       if (best.hold && this.holdT > 0) {
         this.holdT += dt;
         txt += ` <span class="bar"><i style="width:${Math.min(100, this.holdT / best.hold * 100)}%"></i></span>`;
@@ -574,7 +645,8 @@ class Game {
     $('lids').style.opacity = this.lid;
     const pr = this.playerRoom;
     $('room').textContent = pr ? pr.name : '';
-    if (DEBUG) $('debug').textContent = `fps ${Math.round(1 / this._dt)} | anomalies ${this.anomalies.active.map(a => a.id).join(',')} | grandma ${this.grandma.state}:${this.grandma.step} boy ${this.boy.state} mother ${this.mother.state} father ${this.father.level.toFixed(2)} ${this.father.state} | ${this.player.pos.x.toFixed(1)},${this.player.pos.z.toFixed(1)}`;
+    this.touch.update();
+    if (DEBUG) $('debug').textContent = `pr ${this.pr.toFixed(2)} fps ${Math.round(1 / this._dt)} | anomalies ${this.anomalies.active.map(a => a.id).join(',')} | grandma ${this.grandma.state}:${this.grandma.step} boy ${this.boy.state} mother ${this.mother.state} father ${this.father.level.toFixed(2)} ${this.father.state} | ${this.player.pos.x.toFixed(1)},${this.player.pos.z.toFixed(1)}`;
   }
 
   updatePost(dt) {
@@ -604,6 +676,7 @@ class Game {
     const dt = Math.min(0.05, this.clock.getDelta());
     this._dt = dt;
     const rt = performance.now() / 1000;
+    this.adaptPerf(this.clock.elapsedTime ? dt : 0);
     if (this.state === 'play' || this.state === 'reading') {
       this.updateClock(dt);
       if (this.state === 'play') this.updatePlayer(dt);
