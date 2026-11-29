@@ -21,8 +21,14 @@ export class AudioEngine {
     this.reverbIn = ctx.createGain(); this.reverbIn.gain.value = 0.6;
     this.reverbIn.connect(this.reverb).connect(this.master);
 
-    this.sfx = ctx.createGain(); this.sfx.gain.value = 1; this.sfx.connect(this.master);
-    this.sfx.connect(this.reverbIn);
+    // house sounds (positional) are heard through the CCTV microphones: band-limited + slight grit
+    this.sfx = ctx.createGain(); this.sfx.gain.value = 1;
+    this.micHP = ctx.createBiquadFilter(); this.micHP.type = 'highpass'; this.micHP.frequency.value = 20;
+    this.micLP = ctx.createBiquadFilter(); this.micLP.type = 'lowpass'; this.micLP.frequency.value = 18000;
+    this.sfx.connect(this.micHP).connect(this.micLP).connect(this.master);
+    this.micLP.connect(this.reverbIn);
+    // sounds in the player's own room bypass the mics
+    this.direct = ctx.createGain(); this.direct.gain.value = 1; this.direct.connect(this.master); this.direct.connect(this.reverbIn);
     this.amb = ctx.createGain(); this.amb.gain.value = 1; this.amb.connect(this.master);
 
     this.white = this.noiseBuffer('white', 3);
@@ -30,6 +36,7 @@ export class AudioEngine {
 
     this.startAmbience();
     this.startHeart();
+    this.officeHum();
   }
 
   get t() { return this.ctx.currentTime; }
@@ -84,7 +91,41 @@ export class AudioEngine {
       setTimeout(() => p.disconnect(), 8000);
       return p;
     }
-    return this.sfx;
+    return this.direct;
+  }
+
+  setMic(cctv) {
+    if (!this.started) return;
+    const t = this.t;
+    this.micHP.frequency.setTargetAtTime(cctv ? 220 : 20, t, 0.05);
+    this.micLP.frequency.setTargetAtTime(cctv ? 5200 : 18000, t, 0.05);
+    this.sfx.gain.setTargetAtTime(cctv ? 1.25 : 0.35, t, 0.1);   // from the office the house is muffled & distant
+    this.hum && this.hum.set(cctv);
+  }
+
+  camSwitch() {
+    const ctx = this.ctx, t = this.t;
+    const n = this.noise('white', false); const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 3000; bp.Q.value = 0.7;
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.12, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    n.connect(bp).connect(g).connect(this.direct); n.start(t); n.stop(t + 0.25);
+    this.click(0.18);
+  }
+
+  // office room tone: desk fan + CRT whine (CRT louder while the monitor is up)
+  officeHum() {
+    const ctx = this.ctx;
+    const fan = this.noise('brown'); const fl = ctx.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.value = 600;
+    const fg = ctx.createGain(); fg.gain.value = 0.05;
+    const am = ctx.createOscillator(); am.frequency.value = 9; const amg = ctx.createGain(); amg.gain.value = 0.015; am.connect(amg).connect(fg.gain); am.start();
+    fan.connect(fl).connect(fg).connect(this.master); fan.start();
+    const crt = ctx.createOscillator(); crt.type = 'sine'; crt.frequency.value = 7800;
+    const cg = ctx.createGain(); cg.gain.value = 0.0;
+    crt.connect(cg).connect(this.master); crt.start();
+    const buzz = ctx.createOscillator(); buzz.type = 'sawtooth'; buzz.frequency.value = 50;
+    const bl = ctx.createBiquadFilter(); bl.type = 'lowpass'; bl.frequency.value = 180;
+    const bg = ctx.createGain(); bg.gain.value = 0.0;
+    buzz.connect(bl).connect(bg).connect(this.master); buzz.start();
+    this.hum = { set: (cctv) => { cg.gain.setTargetAtTime(cctv ? 0.004 : 0.001, this.t, 0.2); bg.gain.setTargetAtTime(cctv ? 0.03 : 0.012, this.t, 0.2); fg.gain.setTargetAtTime(cctv ? 0.025 : 0.05, this.t, 0.2); }, off: () => { fg.gain.setTargetAtTime(0, this.t, 0.1); cg.gain.setTargetAtTime(0, this.t, 0.1); bg.gain.setTargetAtTime(0, this.t, 0.1); } };
   }
 
   updateListener(cam) {
@@ -381,7 +422,7 @@ export class AudioEngine {
   stinger(vol = 0.35) {
     const ctx = this.ctx, t = this.t;
     const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.9); g.gain.exponentialRampToValueAtTime(0.0001, t + 2.4);
-    g.connect(this.sfx);
+    g.connect(this.direct);
     for (const f of [110, 116.5, 155.6, 164.8, 233]) {
       const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
       o.frequency.linearRampToValueAtTime(f * 1.06, t + 2);
@@ -396,7 +437,7 @@ export class AudioEngine {
     const o = ctx.createOscillator(); o.type = 'sine';
     o.frequency.setValueAtTime(70, t); o.frequency.exponentialRampToValueAtTime(28, t + 1.5);
     const g = ctx.createGain(); this.env(g, t, 0.01, vol, 1.8);
-    o.connect(g).connect(this.sfx); o.start(t); o.stop(t + 2);
+    o.connect(g).connect(this.direct); o.start(t); o.stop(t + 2);
   }
 
   // jumpscare scream
@@ -425,7 +466,7 @@ export class AudioEngine {
     for (const [dt, f] of [[0, 4000], [0.07, 2600]]) {
       const n = this.noise('white', false); const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = 3;
       const g = ctx.createGain(); this.env(g, t + dt, 0.001, 0.5, 0.05);
-      n.connect(bp).connect(g).connect(this.sfx); n.start(t + dt); n.stop(t + dt + 0.08);
+      n.connect(bp).connect(g).connect(this.direct); n.start(t + dt); n.stop(t + dt + 0.08);
     }
     // flash recharge whine
     const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(1500, t + 0.2); o.frequency.exponentialRampToValueAtTime(7000, t + 2.2);
@@ -439,11 +480,11 @@ export class AudioEngine {
     const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 4;
     bp.frequency.setValueAtTime(5000, t); bp.frequency.exponentialRampToValueAtTime(200, t + 0.9);
     const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.4, t + 0.6); g.gain.exponentialRampToValueAtTime(0.0001, t + 1);
-    n.connect(bp).connect(g).connect(this.sfx); n.start(t); n.stop(t + 1.1);
+    n.connect(bp).connect(g).connect(this.direct); n.start(t); n.stop(t + 1.1);
     for (const f of [392, 587]) {
       const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = f;
       const og = ctx.createGain(); this.env(og, t + 0.6, 0.01, 0.12, 1.5);
-      o.connect(og).connect(this.sfx); o.start(t + 0.6); o.stop(t + 2.2);
+      o.connect(og).connect(this.direct); o.start(t + 0.6); o.stop(t + 2.2);
     }
   }
 
@@ -452,14 +493,14 @@ export class AudioEngine {
     const o = ctx.createOscillator(); o.type = 'square'; o.frequency.setValueAtTime(110, t); o.frequency.linearRampToValueAtTime(80, t + 0.3);
     const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 500;
     const g = ctx.createGain(); this.env(g, t, 0.01, 0.2, 0.35);
-    o.connect(lp).connect(g).connect(this.sfx); o.start(t); o.stop(t + 0.4);
+    o.connect(lp).connect(g).connect(this.direct); o.start(t); o.stop(t + 0.4);
   }
 
   click(vol = 0.25) {
     const ctx = this.ctx, t = this.t;
     const n = this.noise('white', false); const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2000; bp.Q.value = 5;
     const g = ctx.createGain(); this.env(g, t, 0.001, vol, 0.025);
-    n.connect(bp).connect(g).connect(this.sfx); n.start(t); n.stop(t + 0.04);
+    n.connect(bp).connect(g).connect(this.direct); n.start(t); n.stop(t + 0.04);
   }
 
   doorCreak(pos) { this.creak(pos, 0.5); setTimeout(() => this.started && this.knock(pos, 1, 0.3), 700); }

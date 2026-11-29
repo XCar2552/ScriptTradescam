@@ -1,249 +1,189 @@
-// Entities — ผี 4 ตน แต่ละตนมีกลไก วิธีรับมือ และจังหวะการโผล่ต่างกัน
+// Entities — ผี 4 ตน ที่เคลื่อนผ่านกล้องวงจรปิดเข้าหาห้องเฝ้า (แต่ละตนรับมือคนละวิธี)
 import * as THREE from 'three';
 import { makeGrandma, makeBoy, makeEyes, makeMother, makeFather, makeFatherPeek } from './models.js';
-import { roomAt } from './world.js';
+import { CAMS } from './world.js';
 
-const V = () => new THREE.Vector3();
 const rnd = (a, b) => a + Math.random() * (b - a);
-
-// หาตำแหน่งที่ยืนได้ในบ้าน (ไม่ชนเฟอร์นิเจอร์) ใกล้มุม/ระยะที่ต้องการ
-export function findSpot(game, baseAngle, spread, dist, needLOS = true, avoidView = false) {
-  const p = game.player.pos;
-  for (let i = 0; i < 40; i++) {
-    const a = baseAngle + rnd(-spread, spread);
-    const d = dist * rnd(0.85, 1.15);
-    const x = p.x + Math.sin(a) * d, z = p.z + Math.cos(a) * d;
-    if (!roomAt(x, z)) continue;
-    if (game.blocked(x, z, 0.35)) continue;
-    const head = new THREE.Vector3(x, 1.4, z);
-    if (needLOS && !game.hasLOS(game.camera.position, head)) continue;
-    if (avoidView && game.isVisible(head, 0.6, false)) continue;
-    return new THREE.Vector3(x, 0, z);
-  }
-  return null;
-}
+const V = (a) => new THREE.Vector3(a[0], a[1], a[2]);
+const camPos = (id) => { const c = CAMS.find(c => c.id === id); return c ? V(c.pos) : new THREE.Vector3(); };
 
 // ======================= ยายผิน =======================
-// ห้ามละสายตา — เดินเข้าหาเฉพาะตอนที่ไม่มีใครมอง / ถ่ายรูปเพื่อส่งกลับเก้าอี้
+// เดินผ่านห้องต่างๆ เข้าหาห้องเฝ้า — หยุดนิ่งเมื่อถูกมองผ่านกล้อง
+// รับมือ: รายงาน "ผี" ที่กล้องที่เห็นท่าน / ถ้ามาเคาะประตู → วางจอ ส่องไฟใส่ประตู
+const G_SPOT = { living: [-1.3, 0, 0.7], kitchen: [-7.6, 0, 0.2], hall: [0.1, 0, -7.0], child: [-3.9, 0, -8.5], bath: [-4.3, 0, -4.2], master: [2.9, 0, -6.4], door: [0.05, 0, 5.74] };
+const G_NEXT = { master: 'hall', child: 'hall', bath: 'hall', hall: 'living', kitchen: 'living', living: 'door' };
+
 export class Grandma {
   constructor(game) {
     this.g = game;
-    const w = game.world;
-    this.chair = w.refs.rockingChair;
+    this.chair = game.world.refs.rockingChair;
     this.seated = makeGrandma(true);
     this.seated.position.set(0, 0, 0.02);
     this.chair.userData.rocker.add(this.seated);
-    this.stand = makeGrandma(false);
-    this.stand.visible = false;
-    game.scene.add(this.stand);
-    this.state = 'chair';
-    this.timer = 999;
-    this.step = 0;
-    this.stepTimer = 0;
-    this.dists = [7.5, 5.5, 3.8, 2.4, 1.3];
-    this.creak = null;
+    this.stand = makeGrandma(false); this.stand.visible = false; game.scene.add(this.stand);
+    this.doorGlow = new THREE.PointLight(0xc8d0ff, 0, 2.2, 2); this.doorGlow.position.set(0, 1.5, 0.5); this.stand.add(this.doorGlow);
+    this.state = 'chair'; this.timer = 999; this.room = null;
     this.chairPos = new THREE.Vector3(-3.0, 0.4, 4.9);
     this.hunts = 0;
-    this.seen = 0;
   }
-  activate() {
-    if (this.active) return;
-    this.active = true;
-    this.timer = rnd(14, 22);
+  activate() { if (this.active) return; this.active = true; this.timer = rnd(10, 18); }
+  place(room) {
+    this.room = room;
+    this.stand.position.copy(V(G_SPOT[room]));
+    const look = room === 'door' ? new THREE.Vector3(0, 0, 9) : camPos(room);
+    this.stand.lookAt(look.x, 0, look.z);
+    this.stand.visible = true;
+    this.stand.scale.setScalar(room === 'door' ? 1.12 : 1);
+    this.doorGlow.intensity = room === 'door' ? 0.5 : 0;
   }
-  get headPos() { return this.stand.position.clone().setY(1.3); }
   update(dt, t) {
     const g = this.g;
     if (!this.creak && g.audio.started) this.creak = g.audio.rockingChair(this.chairPos);
-    if (this.state === 'chair') {
-      this.chair.userData.rocker.rotation.x = Math.sin(t * 2.2) * 0.1;
-      this.creak && (this.creak.on = true, this.creak.update(dt));
-      if (this.active) {
-        this.timer -= dt;
-        if (this.timer <= 0) this.startHunt();
-      }
-    } else if (this.state === 'hunt') {
-      this.chair.userData.rocker.rotation.x *= 0.98;
-      const visible = this.stand.visible && g.isVisible(this.headPos, Math.cos(0.5));
-      // head always tracks the player
-      const cp = g.camera.position;
-      this.stand.lookAt(cp.x, 0, cp.z);
-      if (visible) {
-        this.seen += dt;
-        if (this.seen > 0.3 && !this._seenHint) { this._seenHint = true; g.hint('grandma_seen', 'ยายหยุดนิ่งเมื่อคุณมอง... <b>ถ่ายรูปท่าน (คลิกซ้าย / Q)</b> เพื่อส่งท่านกลับเก้าอี้'); }
-        this.stepTimer = Math.max(this.stepTimer, 1.2);
-      } else {
-        this.stepTimer -= dt;
-        if (this.stepTimer <= 0) this.advance();
-      }
-    } else if (this.state === 'cooldown') {
+    const rock = this.state === 'chair' || this.state === 'cooldown';
+    const rk = this.chair.userData.rocker;
+    rk.rotation.x = rock ? Math.sin(t * 2.2) * 0.1 : rk.rotation.x * 0.97;
+    if (rock && this.creak) this.creak.update(dt);
+    if (rock) {
+      if (!this.active) return;
       this.timer -= dt;
-      this.chair.userData.rocker.rotation.x = Math.sin(t * 2.2) * 0.1;
-      this.creak && this.creak.update(dt);
-      if (this.timer <= 0) { this.state = 'chair'; this.timer = this.nextDelay(); }
+      if (this.timer <= 0) { if (this.state === 'chair') this.rise(); else { this.state = 'chair'; this.timer = this.nextDelay(); } }
+    } else if (this.state === 'roam') {
+      if (g.viewing(this.room)) this.stepT = Math.max(this.stepT, 2.0);
+      else { this.stepT -= dt; if (this.stepT <= 0) this.step(); }
+    } else if (this.state === 'door') {
+      this.doorT -= dt;
+      if (Math.random() < dt * 0.9) g.audio.knock(null, 2, 0.5);
+      if (!g.monitorUp && g.flashOn && g.lookingAtDoor()) {
+        this.lit += dt;
+        if (this.lit > 1.4) this.retreat(true);
+      }
+      if (this.state === 'door' && this.doorT <= 0) { this.state = 'done'; g.kill('grandma'); }
     }
   }
-  nextDelay() { const h = this.g.hourF; return Math.max(16, rnd(34, 50) - h * 5); }
-  interval() { const h = this.g.hourF; return Math.max(3.2, 6.8 - h * 0.75); }
-  startHunt() {
+  nextDelay() { return Math.max(18, rnd(34, 48) - this.g.hourF * 5); }
+  interval() { return Math.max(4.5, 9 - this.g.hourF * 1.0); }
+  rise() {
     const g = this.g;
-    this.state = 'hunt'; this.step = 0; this.hunts++;
+    this.state = 'roam'; this.hunts++;
     this.seated.visible = false;
     if (this.creak) this.creak.on = false;
-    this.stand.visible = false;
-    this.stepTimer = 2.5;
-    g.audio.creak(this.chairPos, 0.5);
-    g.hint('grandma', 'เสียงเก้าอี้โยก... <b>หยุดลง</b> ยายผินลุกจากเก้าอี้แล้ว — ท่านจะเข้าใกล้เมื่อคุณ<b>ไม่ได้มอง</b>');
+    this.place(['master', 'child', 'bath', 'kitchen'][Math.floor(Math.random() * 4)]);
+    this.stepT = this.interval() + 2;
+    g.audio.creak(this.chairPos, 0.4);
+    g.hint('grandma', 'เก้าอี้โยกในห้องนั่งเล่น<b>ว่างเปล่า</b>... ยายผินลุกเดินแล้ว<br>ตามหาท่านในกล้อง — <b>ท่านจะไม่ขยับถ้ายังมีคนมอง</b> แล้วกด <b>รายงาน → ผี</b><br><i>"ยายกลัวที่สุดคือการไม่มีใครมองเห็น"</i>');
   }
-  advance() {
+  step() {
     const g = this.g;
-    if (this.step >= this.dists.length) { g.kill('grandma'); this.state = 'done'; return; }
-    const d = this.dists[this.step];
-    const back = g.player.facing + Math.PI;
-    // behind the player, outside of view
-    // she must always be reachable by sight (LOS), otherwise the player could not counter her
-    const spot = findSpot(g, back, 1.0, d, true, true) || findSpot(g, back, Math.PI, d, true, true)
-      || findSpot(g, back, Math.PI, d * 0.7, true, true) || findSpot(g, back, Math.PI, Math.max(1.6, d * 0.5), true, true);
-    if (!spot) { this.stepTimer = 1.5; return; }
-    this.stand.position.copy(spot);
-    this.stand.visible = true;
-    this.step++;
-    this.stepTimer = this.interval();
-    const whisperPos = this.headPos;
-    g.audio.whisper(whisperPos, 1.3, 0.25 + this.step * 0.08);
-    g.audio.creak(this.stand.position.clone().setY(0.1), 0.25);
-    if (this.step >= 3) g.subtitle('ยาย: "หลาน... หันมาให้ยายเห็นหน้าหน่อย..."', 2.5);
+    const next = G_NEXT[this.room];
+    if (next === 'door') {
+      this.place('door');
+      this.state = 'door'; this.doorT = Math.max(6, 9 - g.hourF * 0.5); this.lit = 0;
+      g.audio.knock(null, 3, 0.7);
+      g.subtitle('ก๊อก... ก๊อก... <b>มีคนยืนอยู่หน้าประตูห้องเฝ้า</b> — วางจอแล้ว<b>ส่องไฟ</b>ใส่ประตู!', 4);
+      g.hint('grandma_door', 'ยายมาถึงประตูแล้ว: <b>วางจอ</b> หันไปที่ประตู แล้ว<b>ค้างปุ่มไฟฉาย</b>ส่องท่านจนท่านถอยไป');
+      return;
+    }
+    this.place(next);
+    this.stepT = this.interval();
+    g.audio.creak(this.stand.position.clone().setY(0.2), 0.35);
+    g.audio.whisper(this.stand.position.clone().setY(1.3), 1.2, 0.25);
   }
-  onPhoto() {
-    if (this.state !== 'hunt' || !this.stand.visible) return false;
-    const sc = this.g.viewScore(this.headPos, 12);
-    if (sc < 0.45) return false;
-    this.banish();
+  onReport(room) {
+    if (this.state !== 'roam' || room !== this.room) return false;
+    this.retreat(false);
     return true;
   }
-  banish() {
+  retreat(byLight) {
     const g = this.g;
-    this.stand.visible = false;
-    this.seated.visible = true;
-    this.state = 'cooldown';
-    this.timer = this.nextDelay() * 0.6;
-    g.audio.whisper(this.chairPos, 1.0, 0.2);
-    g.toast('ยายผินกลับไปนั่งที่เก้าอี้โยกแล้ว...');
+    this.stand.visible = false; this.seated.visible = true;
+    this.state = 'cooldown'; this.timer = this.nextDelay() * 0.6; this.room = null;
+    if (this.creak) this.creak.on = true;
+    g.audio.whisper(byLight ? null : this.chairPos, 1.0, 0.25);
+    g.toast(byLight ? 'แสงไฟส่องผ่านกระจก... ร่างนั้นค่อยๆ ถอยหายไปในความมืด' : 'ยายผินกลับไปนั่งที่เก้าอี้โยกแล้ว...');
   }
-  fear() { return this.state === 'hunt' ? 0.25 + this.step * 0.12 : 0; }
-  reset() { this.stand.visible = false; this.seated.visible = true; this.state = 'chair'; }
+  fear() { return this.state === 'door' ? 0.9 : this.state === 'roam' ? 0.3 + (this.room === 'living' ? 0.3 : this.room === 'hall' ? 0.15 : 0) : 0; }
 }
 
 // ======================= เด็กชายต้น =======================
-// ซ่อนหา — ฟังเสียงหัวเราะแล้วไปหาให้เจอก่อนหมดเวลา
+// ซ่อนหา: ฟังเสียงหัวเราะจากไมค์ของแต่ละกล้อง + เปิดอินฟราเรดหาตาที่เรืองแสง → รายงาน "ผี"
 export class Boy {
   constructor(game) {
     this.g = game;
     this.spots = game.world.hidingSpots;
     this.eyes = makeEyes(); this.eyes.visible = false; game.scene.add(this.eyes);
     this.model = makeBoy(); this.model.visible = false; game.scene.add(this.model);
-    this.state = 'idle';
-    this.timer = 999;
-    this.spot = null;
-    this.last = null;
-    this.rounds = 0; this.wins = 0;
-    for (const s of this.spots) {
-      game.world.addInteract({
-        pos: s.pos, radius: 0.6, range: 2.4,
-        enabled: () => this.state === 'round',
-        prompt: () => `ค้นหา${s.name}`,
-        onUse: () => this.search(s)
-      });
-    }
+    this.state = 'idle'; this.timer = 999; this.rounds = 0; this.wins = 0;
   }
-  activate() { if (this.active) return; this.active = true; this.timer = rnd(6, 10); }
+  activate() { if (this.active) return; this.active = true; this.timer = rnd(5, 9); }
   update(dt, t) {
     const g = this.g;
     if (!this.active) return;
     if (this.state === 'idle') {
       this.timer -= dt;
-      if (this.timer <= 0) this.startRound();
+      if (this.timer <= 0) this.start();
     } else if (this.state === 'round') {
       this.roundTime -= dt;
       this.giggleT -= dt;
-      if (this.giggleT <= 0) { this.giggleT = rnd(3.5, 5.5); g.audio.giggle(this.spot.pos, 0.3); }
-      this.eyes.visible = Math.sin(t * 0.9) > -0.6; // blink
+      if (this.giggleT <= 0) { this.giggleT = rnd(3, 5); g.audio.giggle(this.spot.pos, 0.42); }
+      this.eyes.visible = Math.sin(t * 1.1) > -0.7;
+      this.eyes.scale.setScalar(g.ir ? 1.6 : 0.8);
+      this.eyes.children.forEach(c => { if (c.isSprite) c.material.opacity = g.ir ? 0.9 : 0.1; });
       if (this.roundTime <= 0) this.fail();
     } else if (this.state === 'reveal') {
       this.timer -= dt;
       this.model.position.y = Math.min(0, this.model.position.y + dt * 2);
-      const cp = g.camera.position; this.model.lookAt(cp.x, this.model.position.y, cp.z);
+      const cp = camPos(this.spot.room); this.model.lookAt(cp.x, this.model.position.y, cp.z);
       if (this.timer <= 0) { this.model.visible = false; this.state = 'idle'; this.timer = this.nextDelay(); }
     }
   }
-  nextDelay() { const h = this.g.hourF; return Math.max(32, rnd(55, 72) - (h - 2) * 8); }
-  startRound() {
+  nextDelay() { return Math.max(30, rnd(52, 68) - (this.g.hourF - 2) * 8); }
+  start() {
     const g = this.g;
-    const pr = g.playerRoom ? g.playerRoom.id : '';
-    let pool = this.spots.filter(s => s !== this.last && s.room !== pr);
-    if (!pool.length) pool = this.spots.filter(s => s !== this.last);
-    this.spot = pool[Math.floor(Math.random() * pool.length)];
-    this.last = this.spot;
-    this.eyes.position.copy(this.spot.eyes);
-    this.eyes.rotation.y = this.spot.eyesDir;
-    this.eyes.visible = true;
+    let pool = this.spots.filter(s => s !== this.last && !(g.monitorUp && g.cam === s.room));
+    if (!pool.length) pool = this.spots;
+    this.spot = pool[Math.floor(Math.random() * pool.length)]; this.last = this.spot;
+    this.eyes.position.copy(this.spot.eyes); this.eyes.rotation.y = this.spot.eyesDir;
     this.state = 'round';
-    this.roundTime = Math.max(26, 42 - (g.hourF - 2) * 4);
-    this.roundMax = this.roundTime;
-    this.giggleT = 2.5;
-    this.rounds++;
-    g.audio.musicBox(this.spot.pos);
-    g.subtitle('ต้น: "พี่ครับ... มาเล่นซ่อนหากัน... หาต้นให้เจอนะ ฮิฮิ"', 3.5);
-    g.hint('boy', 'เด็กชายต้นซ่อนตัวแล้ว — <b>ฟังเสียงหัวเราะ</b> แล้วไปหาจุดซ่อน กด <b>E</b> ที่จุดนั้นก่อนหมดเวลา');
+    this.roundTime = this.roundMax = Math.max(28, 45 - (g.hourF - 2) * 5);
+    this.giggleT = 1.5; this.rounds++;
+    g.audio.musicBox(null);
+    g.subtitle('🎵 กล่องดนตรีดังขึ้น... ต้น: <i>"พี่ครับ หาต้นให้เจอนะ"</i>', 3.5);
+    g.hint('boy', 'ต้นเล่น<b>ซ่อนหา</b> — สลับกล้องแล้ว<b>ฟังเสียงหัวเราะ</b> (ไมค์ของกล้องห้องที่เขาซ่อนจะได้ยินชัดที่สุด)<br>เปิด<b>อินฟราเรด</b>หาดวงตาที่เรืองแสง แล้วกด <b>รายงาน → ผี</b>');
   }
-  search(s) {
+  onReport(room) {
+    if (this.state !== 'round' || room !== this.spot.room) return false;
     const g = this.g;
-    if (s === this.spot) {
-      this.state = 'reveal'; this.wins++;
-      this.eyes.visible = false;
-      this.model.visible = true;
-      this.model.position.set(s.pos.x, -0.6, s.pos.z);
-      this.timer = 1.1;
-      g.audio.giggle(s.pos, 0.45);
-      g.subtitle('ต้น: "เจอแล้ว! พี่เก่งจัง... รอบหน้าต้นจะซ่อนให้ยากกว่านี้"', 3);
-      g.addSanity(8);
-    } else {
-      this.roundTime -= 6;
-      g.audio.giggle(this.spot.pos, 0.4);
-      g.toast(`ไม่มีใครอยู่${s.name}... (เวลาลดลง)`);
-    }
+    this.state = 'reveal'; this.wins++;
+    this.eyes.visible = false;
+    this.model.visible = true; this.model.position.set(this.spot.pos.x, -0.6, this.spot.pos.z);
+    this.timer = 1.6;
+    g.audio.giggle(this.spot.pos, 0.5);
+    g.subtitle('ต้น: <i>"เจอแล้ว! พี่เก่งจัง... รอบหน้าต้นจะซ่อนให้ยากกว่านี้"</i>', 3);
+    g.addSanity(8);
+    return true;
   }
   fail() {
     const g = this.g;
-    this.state = 'idle'; this.timer = this.nextDelay();
-    this.eyes.visible = false;
+    this.state = 'idle'; this.timer = this.nextDelay(); this.eyes.visible = false;
     g.scare('boy');
-    g.subtitle('ต้น: "ต้นหาพี่เจอก่อนนะ... ฮิฮิฮิ"', 3);
+    g.subtitle('ต้น: <i>"ต้นหาพี่เจอก่อนนะ... ฮิฮิฮิ"</i>', 3);
     g.addSanity(-35, 'boy');
   }
-  fear() { return this.state === 'round' ? 0.2 + (1 - this.roundTime / this.roundMax) * 0.4 : 0; }
+  fear() { return this.state === 'round' ? 0.2 + (1 - this.roundTime / this.roundMax) * 0.45 : 0; }
 }
 
 // ======================= แม่ศรี =======================
-// น้ำไหลเอง → ไปปิดก๊อก / ถ้าไม่ทัน เธอจะปรากฏ → ห้ามมอง (หลับตา หรือหันหนี)
+// น้ำไหลเอง → ค้างปุ่มวาล์วน้ำให้ทัน / ถ้าไม่ทัน เธอจะเข้ามาในระบบกล้อง: จอเป็นสีฟ้า → วางจอทันที ห้ามมอง
 export class Mother {
   constructor(game) {
     this.g = game;
     this.tap = game.world.refs.tap;
     this.model = makeMother(); this.model.visible = false; game.scene.add(this.model);
-    this.state = 'idle';
-    this.timer = 999;
-    this.stare = 0;
-    this.water = null;
-    this.manifests = 0;
-    game.world.addInteract({
-      pos: this.tap.pos, radius: 0.4, range: 2.0,
-      enabled: () => this.state === 'tap',
-      prompt: () => 'ปิดก๊อกน้ำ',
-      onUse: () => this.closeTap()
-    });
+    this.glow = new THREE.PointLight(0x9fc8ff, 0, 4, 2); this.glow.position.set(0, 1.7, 0.7); this.model.add(this.glow);
+    this.state = 'idle'; this.timer = 999; this.stare = 0; this.manifests = 0;
   }
-  activate() { if (this.active) return; this.active = true; this.timer = rnd(8, 14); }
+  activate() { if (this.active) return; this.active = true; this.timer = rnd(6, 12); }
+  get running() { return this.state === 'tap'; }
   update(dt, t) {
     const g = this.g;
     if (!this.water && g.audio.started) this.water = g.audio.tapWater(this.tap.pos);
@@ -255,129 +195,117 @@ export class Mother {
       this.timer -= dt;
       this.tap.stream.scale.x = 0.9 + Math.random() * 0.2;
       this.dripT = (this.dripT || 0) - dt;
-      if (this.dripT <= 0) { this.dripT = rnd(0.3, 0.9); g.audio.drip(this.tap.pos.clone().setY(0.9), 0.15); }
-      if (this.timer < 12 && Math.random() < dt * 1.5) g.world.lights[Math.random() < 0.5 ? 'bath' : 'hall'].flicker = 0.25;
-      if (this.timer < 8 && !this._warn) { this._warn = true; g.audio.whisper(g.camera.position.clone().add(new THREE.Vector3(0, 0, 0.6)), 1.5, 0.2); }
-      if (this.timer <= 0) this.manifest();
-    } else if (this.state === 'manifest') {
+      if (this.dripT <= 0) { this.dripT = rnd(0.3, 0.8); g.audio.drip(this.tap.pos.clone().setY(0.9), 0.2); }
+      if (this.timer < 12 && Math.random() < dt * 1.5) g.world.lights.bath.flicker = 0.25;
+      if (this.timer <= 0) this.haunt();
+    } else if (this.state === 'haunt') {
       this.timer -= dt;
-      const cp = g.camera.position;
-      const pos = this.model.position;
-      const to = new THREE.Vector3(cp.x - pos.x, 0, cp.z - pos.z);
-      const dist = to.length();
-      if (dist > 0.5) pos.addScaledVector(to.normalize(), Math.min(dist, dt * this.speed));
-      pos.y = 0.05 + Math.sin(t * 2) * 0.03;
-      this.model.lookAt(cp.x, pos.y, cp.z);
-      // arms sway
-      this.model.userData.arms.forEach((a, i) => { a.rotation.x = -0.2 + Math.sin(t * 1.3 + i) * 0.15; });
-      this.wailT -= dt; if (this.wailT <= 0) { this.wailT = 3.5; g.audio.wail(pos.clone().setY(1.7), 3.5, 0.15); }
-      // stare check
-      const head = pos.clone().setY(1.6);
-      const looking = !g.eyesClosed && g.isVisible(head, Math.cos(0.42));
-      this.grace -= dt;
-      if (looking && this.grace <= 0) this.stare += dt; else this.stare = Math.max(0, this.stare - dt * 0.4);
-      g.post.stare = this.stare;
-      if (this.stare > 1.15) { this.end(); g.kill('mother'); return; }
-      if (dist < 0.8 || this.timer <= 0) {
-        // she passes through you
-        g.audio.whisper(cp.clone(), 2, 0.4);
-        g.toast(g.eyesClosed ? 'ความเย็นเฉียบพุ่งผ่านตัวคุณไป... เธอหายไปแล้ว' : 'เธอหายไปแล้ว...');
-        this.end();
-      }
+      this.nextT -= dt;
+      if (this.appearing) {
+        const cam = g.activeCam;
+        const to = cam.position.clone().sub(this.model.position); to.y = 0;
+        if (to.length() > 0.9) this.model.position.addScaledVector(to.normalize(), dt * 0.55);
+        this.model.position.y = Math.sin(t * 2) * 0.03;
+        this.model.lookAt(cam.position.x, 0, cam.position.z);
+        this.model.userData.arms.forEach((a, i) => { a.rotation.x = -0.3 + Math.sin(t * 1.3 + i) * 0.2; });
+        if (g.monitorUp && !g.signalLost) {
+          this.grace -= dt;
+          if (this.grace <= 0) this.stare += dt;
+          g.post.stare = this.stare;
+          if (this.stare > 1.35) { this.endAppear(); this.state = 'idle'; g.kill('mother'); return; }
+        } else {
+          this.endAppear();
+          g.audio.wail(null, 2.5, 0.12);
+          g.toast('เสียงร้องไห้แผ่วๆ ลอดออกมาจากลำโพงจอ...');
+        }
+      } else if (this.nextT <= 0) this.appear();
+      if (this.timer <= 0 && !this.appearing) this.end();
     }
   }
-  nextDelay() { const h = this.g.hourF; return Math.max(30, rnd(48, 62) - (h - 3) * 10); }
+  nextDelay() { return Math.max(30, rnd(46, 60) - (this.g.hourF - 3) * 10); }
   openTap() {
     const g = this.g;
     this.state = 'tap';
-    this.timer = Math.max(26, 36 - (g.hourF - 3) * 6);
-    this._warn = false;
+    this.timer = Math.max(28, 38 - (g.hourF - 3) * 6);
     this.tap.stream.visible = true;
-    this.water && this.water.set(0.55, 0.5);
-    g.hint('mother', 'ได้ยิน<b>เสียงน้ำไหล</b>จากห้องน้ำ... รีบไป<b>ปิดก๊อก (E)</b> ก่อนที่ "เธอ" จะขึ้นมา');
+    this.water && this.water.set(0.6, 0.5);
+    g.hint('mother', '<b>น้ำในห้องน้ำไหลเอง</b> (ไฟเตือนวาล์วกะพริบแดง) — <b>ค้างปุ่มวาล์วน้ำ</b>เพื่อปิด ก่อนที่ "เธอ" จะขึ้นมา<br><i>"ฉันไม่อยากให้ใครเห็นหน้าฉันตอนนี้"</i>');
   }
-  closeTap() {
-    const g = this.g;
+  closeValve() {
+    if (this.state !== 'tap') return false;
     this.state = 'idle'; this.timer = this.nextDelay();
     this.tap.stream.visible = false;
     this.water && this.water.set(0, 0.15);
-    g.audio.click(0.4);
-    g.toast('ปิดก๊อกน้ำแล้ว... ได้ยินเสียงสะอื้นแผ่วๆ จากในโอ่ง');
+    this.g.toast('ปิดวาล์วน้ำแล้ว... ได้ยินเสียงสะอื้นแผ่วๆ จากในโอ่ง');
+    return true;
   }
-  manifest() {
+  haunt() {
     const g = this.g;
     this.tap.stream.visible = false; this.water && this.water.set(0, 0.2);
-    const fwd = g.player.facing;
-    const spot = findSpot(g, fwd, 0.5, 6.5, true) || findSpot(g, fwd, 1.4, 5, true) || findSpot(g, fwd + Math.PI, 1.2, 5, false) || findSpot(g, fwd, Math.PI, 3.5, false);
-    if (!spot) { this.state = 'idle'; this.timer = 10; return; }
-    this.model.position.copy(spot);
-    this.model.visible = true;
-    this.state = 'manifest';
-    this.manifests++;
-    this.timer = 9;
-    this.speed = 0.75 + g.hourF * 0.05;
-    this.stare = 0; this.grace = 0.7; this.wailT = 0;
-    for (const id in g.world.lights) g.world.lights[id].flicker = 0.6;
+    this.state = 'haunt'; this.manifests++;
+    this.timer = 16; this.nextT = 0.6; this.left = 3; this.appearing = false;
     g.audio.stinger(0.3);
-    g.post.mother = 1;
-    g.subtitle('<span style="color:#9fd4ff">อย่ามองเธอ!!</span> — ค้าง <b>SPACE</b> หลับตา หรือหันหนีทันที', 4);
+    for (const id in g.world.lights) g.world.lights[id].flicker = 0.6;
+    g.subtitle('<span style="color:#9fd4ff">เธอเข้ามาในระบบกล้องแล้ว</span> — <b>ถ้าจอเป็นสีฟ้า ให้วางจอทันที ห้ามมอง!</b>', 4.5);
   }
-  end() {
-    this.model.visible = false;
-    this.state = 'idle'; this.timer = this.nextDelay();
+  appear() {
+    const g = this.g;
+    if (this.left <= 0) { this.nextT = 99; return; }
+    this.left--;
+    this.nextT = rnd(3.5, 5.5);
+    if (!g.monitorUp || g.signalLost) { g.audio.whisper(null, 1.5, 0.3); return; }
+    const cam = g.activeCam;
+    const fwd = cam.getWorldDirection(new THREE.Vector3()); fwd.y = 0; fwd.normalize();
+    const p = cam.position.clone().addScaledVector(fwd, 2.6); p.y = 0;
+    this.model.position.copy(p);
+    this.model.visible = true; this.glow.intensity = 2.2;
+    this.appearing = true; this.grace = 0.55; this.stare = 0;
+    g.post.mother = 1;
+    g.audio.wail(null, 3, 0.22);
+    g.audio.camSwitch();
+  }
+  endAppear() {
+    this.appearing = false; this.model.visible = false; this.glow.intensity = 0;
     this.stare = 0; this.g.post.stare = 0; this.g.post.mother = 0;
   }
-  fear() { return this.state === 'manifest' ? 0.9 : this.state === 'tap' ? 0.2 + (this.timer < 10 ? 0.3 : 0) : 0; }
+  end() { this.endAppear(); this.state = 'idle'; this.timer = this.nextDelay(); this.g.toast('สัญญาณกล้องกลับมาเป็นปกติ...'); }
+  fear() { return this.state === 'haunt' ? 0.85 : this.state === 'tap' ? 0.2 + (this.timer < 12 ? 0.3 : 0) : 0; }
 }
 
 // ======================= พ่อชาติ (คนบนฝ้า) =======================
-// วิทยุต้องเล่นตลอด — ถ้าคลื่นหลุด เสียงเดินบนฝ้าจะดังขึ้น ฝ้าเปิด แล้วเขาจะลงมา
+// วิทยุต้องมีเพลงตลอด — ค้างปุ่มวิทยุ / ถ้าเงียบ: เสียงเดินบนฝ้า → ฝาฝ้าเปิด (กล้องทางเดิน) → ไฟดับ → เขาลงมา
 export class Father {
   constructor(game) {
     this.g = game;
     this.level = 1;
     this.hatch = game.world.refs.hatch;
     this.peek = makeFatherPeek(); this.peek.visible = false;
-    this.peek.position.set(0, game.world.refs.hatch.pos.y - 0.15, -5.0);
+    this.peek.position.set(0, this.hatch.pos.y - 0.15, -5.0);
     game.scene.add(this.peek);
     this.state = 'calm';
     this.stepT = 0; this.stepPos = new THREE.Vector3(-6, 3.4, 4);
-    this.descend = 0;
-    this.radio = null;
-    const radioPos = game.world.refs.radio.getWorldPosition(V()).add(new THREE.Vector3(0, 0.15, 0));
-    this.radioPos = radioPos;
-    game.world.addInteract({
-      pos: radioPos, radius: 0.35, range: 2.2, hold: 1.1,
-      prompt: () => this.level > 0.85 ? 'วิทยุ (คลื่นชัดดี)' : 'ค้าง E — หมุนคลื่นวิทยุ',
-      onUse: () => this.retune()
-    });
+    this.radioPos = game.world.refs.radio.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.15, 0));
   }
   update(dt, t) {
     const g = this.g;
     if (!this.radio && g.audio.started) this.radio = g.audio.radio(this.radioPos);
-    const h = g.hourF;
-    const rate = 0.0082 + h * 0.0019;
-    if (this.state !== 'down') this.level = Math.max(0, this.level - rate * dt);
+    const rate = 0.0085 + g.hourF * 0.0019;
+    if (this.state !== 'down' && g.phase === 'night') this.level = Math.max(0, this.level - rate * dt);
     this.radio && this.radio.setLevel(this.level);
-    g.world.refs.radioDial.material.emissiveIntensity = 0.3 + this.level * 1.2 + (Math.random() < 0.1 * (1 - this.level) ? -0.3 : 0);
-    // ceiling footsteps
+    g.world.refs.radioDial.material.emissiveIntensity = 0.3 + this.level * 1.2;
     if (this.level < 0.38 && this.state !== 'down') {
-      if (!this._hinted) { this._hinted = true; g.hint('father', 'มี<b>เสียงเดินบนฝ้า</b>... เพลงวิทยุเริ่มซ่า — กลับไป<b>ค้าง E ที่วิทยุ</b>ในห้องนั่งเล่น'); }
+      if (!this._hinted) { this._hinted = true; g.hint('father', 'เพลงวิทยุเริ่มซ่า... และมี<b>เสียงเดินบนฝ้า</b> — <b>ค้างปุ่มวิทยุ</b>ให้เพลงกลับมา<br><i>"ถ้าวิทยุเงียบ เขาจะลงมา"</i>'); }
       this.stepT -= dt;
       if (this.stepT <= 0) {
         this.stepT = 0.9 + this.level * 3;
-        // move from somewhere toward the hatch over the player
-        const target = this.hatch.pos.clone().setY(3.4);
-        this.stepPos.lerp(target, 0.18);
-        this.stepPos.x += rnd(-0.4, 0.4);
-        g.audio.heavyStep(this.stepPos, 0.35 + (0.38 - this.level) * 1.2);
+        this.stepPos.lerp(this.hatch.pos.clone().setY(3.4), 0.18); this.stepPos.x += rnd(-0.4, 0.4);
+        g.audio.heavyStep(this.stepPos, 0.4 + (0.38 - this.level) * 1.2);
+        if (this.level < 0.2) g.audio.heavyStep(null, 0.08);
       }
     }
     if (this.level < 0.16 && this.state === 'calm') {
-      this.state = 'open';
-      this.hatch.target = 1;
-      g.audio.creak(this.hatch.pos, 0.6);
-      g.audio.scratch(this.hatch.pos, 2, 0.35);
+      this.state = 'open'; this.hatch.target = 1;
+      g.audio.creak(this.hatch.pos, 0.6); g.audio.scratch(this.hatch.pos, 2, 0.35);
     }
     if (this.state === 'open') {
       this.peek.visible = true;
@@ -385,46 +313,39 @@ export class Father {
       this.peek.rotation.y = Math.sin(t * 0.7) * 0.4;
       if (Math.random() < dt * 0.6) g.audio.scratch(this.hatch.pos, 0.8, 0.25);
       if (this.level <= 0) {
-        this.state = 'down';
-        this.descend = 5.5;
-        for (const id in g.world.lights) g.world.lights[id].dead = 6;
+        this.state = 'down'; this.descend = 6;
+        for (const id in g.world.lights) g.world.lights[id].dead = 7;
         this.radio && this.radio.setLevel(0);
-        g.audio.heavyStep(this.hatch.pos.clone().setY(2.2), 1.0);
-        g.audio.stinger(0.4);
-        g.subtitle('...วิทยุเงียบสนิท ไฟดับทั้งบ้าน — <b>เขาลงมาแล้ว</b> รีบไปเปิดวิทยุ!', 4);
+        g.audio.heavyStep(null, 0.9); g.audio.stinger(0.4);
+        g.subtitle('...วิทยุเงียบสนิท <b>ไฟดับทั้งบ้าน</b> — เขาลงมาแล้ว! <b>ค้างปุ่มวิทยุ</b>เดี๋ยวนี้!', 4);
       }
     }
     if (this.state === 'down') {
-      this.descend -= dt;
-      this.peek.visible = false;
+      this.descend -= dt; this.peek.visible = false;
       this.stepT -= dt;
-      if (this.stepT <= 0) { this.stepT = 0.7; const cp = g.camera.position; g.audio.heavyStep(new THREE.Vector3(cp.x + rnd(-3, 3), 0.1, cp.z + rnd(-3, 3)), 0.6); }
-      if (this.descend <= 0) { g.kill('father'); this.state = 'gone'; }
+      if (this.stepT <= 0) { this.stepT = 0.75; g.audio.heavyStep(null, 0.25 + (6 - this.descend) * 0.08); }
+      if (this.descend <= 0) { this.state = 'gone'; g.kill('father'); }
     }
   }
+  get blackout() { return this.state === 'down'; }
   retune() {
     const g = this.g;
     this.level = 1;
-    g.audio.click(0.4);
     if (this.state !== 'calm') {
-      this.state = 'calm';
-      this.hatch.target = 0; this.peek.visible = false;
+      this.state = 'calm'; this.hatch.target = 0; this.peek.visible = false;
       for (const id in g.world.lights) g.world.lights[id].dead = 0;
-      g.audio.creak(this.hatch.pos, 0.5);
-      g.audio.knock(this.hatch.pos, 1, 0.5);
+      g.audio.creak(this.hatch.pos, 0.5); g.audio.knock(this.hatch.pos, 1, 0.5);
       g.toast('เพลงกลับมาชัดอีกครั้ง... เสียงบนฝ้าเงียบลง');
-    } else g.toast('หมุนคลื่นวิทยุแล้ว');
+    } else g.toast('เพลงวิทยุชัดแล้ว');
     this.stepPos.set(rnd(-8, 4), 3.4, rnd(-9, 5));
   }
   fear() { return this.state === 'down' ? 1 : this.level < 0.38 ? (0.38 - this.level) * 1.8 : 0; }
 }
 
-// jumpscare model factory
 export function scareModel(who) {
   if (who === 'grandma') return makeGrandma(false);
   if (who === 'boy') return makeBoy();
   if (who === 'mother') {
-    // the hair parts for the jumpscare — her face is finally seen
     const m = makeMother();
     const head = m.userData.head;
     head.rotation.set(0.05, 0, 0.18);

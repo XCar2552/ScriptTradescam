@@ -24,10 +24,46 @@ function hand(mat, fingerLen = 0.09, scale = 1) {
   return g;
 }
 
+// sculpted head: sphere displaced into a skull with eye sockets, brow, nose, cheekbones, mouth & jaw
+function sculptHead(kind, r) {
+  const g = new THREE.SphereGeometry(r, 64, 48);
+  const p = g.attributes.position, v = new THREE.Vector3(), n = new THREE.Vector3();
+  const G = (a, b) => Math.exp(-a / b);
+  const deep = { grandma: 1.25, boy: 1.0, mother: 1.1, father: 1.5 }[kind];
+  const mouthOpen = { grandma: 0.4, boy: 0.3, mother: 1.0, father: 1.8 }[kind];
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i); n.copy(v).normalize();
+    const fx = n.x, fy = n.y, fz = Math.max(0, n.z);
+    let d = 0;
+    if (fz > 0) {
+      for (const sx of [-1, 1]) d -= 0.2 * deep * G((fx - sx * 0.31) ** 2 + ((fy - 0.05) ** 2) * 1.4, 0.011) * fz;   // eye sockets
+      d += 0.06 * G((fy - 0.17) ** 2, 0.003) * G(fx * fx, 0.2) * fz;                                                // brow ridge
+      d += 0.2 * G(fx * fx, 0.004) * G((fy + 0.07) ** 2, 0.012) * fz;                                                // nose
+      for (const sx of [-1, 1]) d += 0.07 * G((fx - sx * 0.46) ** 2 + (fy + 0.1) ** 2, 0.02) * fz;                    // cheekbones
+      for (const sx of [-1, 1]) d -= 0.05 * deep * G((fx - sx * 0.42) ** 2 + (fy + 0.3) ** 2, 0.015) * fz;            // hollow cheeks
+      d -= 0.06 * mouthOpen * G(fx * fx, 0.03) * G((fy + 0.36) ** 2, 0.004 * (1 + mouthOpen)) * fz;                   // mouth
+      d += 0.05 * G(fx * fx, 0.03) * G((fy + 0.62) ** 2, 0.01) * fz;                                                 // chin
+    }
+    v.x *= 0.86 * (fy < 0 ? 1 - (-fy) * 0.28 : 1);   // narrow jaw, flat temples
+    v.z *= fy < -0.2 ? 0.95 : 1;
+    v.addScaledVector(n, d * r);
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
 function head(kind, r, skinMat) {
-  const faceMat = std({ map: TX.faceTexture(kind), roughness: 0.75, color: 0xb8b8b8 });
-  const h = new THREE.Mesh(new THREE.SphereGeometry(r, 32, 24), faceMat);
-  h.scale.set(0.9, 1.08, 0.95);
+  const faceMat = std({ map: TX.faceTexture(kind), roughness: 0.62, color: 0xb8b8b8 });
+  const h = new THREE.Mesh(sculptHead(kind, r), faceMat);
+  h.scale.set(1.0, 1.1, 1.0);
+  // glossy wet eyeballs deep in the sockets
+  const eyeM = kind === 'grandma' ? std({ color: 0xb8bcb0, roughness: 0.15 }) : kind === 'father' ? std({ color: 0x0a0806, emissive: 0x402008, roughness: 0.1 }) : std({ color: 0x020202, roughness: 0.05, metalness: 0.3 });
+  for (const sx of [-1, 1]) {
+    const e = new THREE.Mesh(new THREE.SphereGeometry(r * 0.13, 12, 10), eyeM);
+    e.position.set(sx * r * 0.29, r * 0.05, r * 0.8);
+    h.add(e);
+  }
   void skinMat;
   return h;
 }

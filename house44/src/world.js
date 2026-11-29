@@ -1,6 +1,7 @@
 // บ้านเลขที่ 44 — สร้างบ้าน เฟอร์นิเจอร์ แสง และ collision ทั้งหมดด้วยโค้ด
 import * as THREE from 'three';
 import * as TX from './textures.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 export const H = 3.0;      // wall height
 const T = 0.15;            // wall thickness
@@ -12,6 +13,17 @@ export const ROOMS = [
   { id: 'child', name: 'ห้องของต้น', x0: -6, x1: -1.2, z0: -10, z1: -6 },
   { id: 'bath', name: 'ห้องน้ำ', x0: -6, x1: -1.2, z0: -6, z1: -2 },
   { id: 'master', name: 'ห้องนอนใหญ่', x0: 1.2, x1: 6, z0: -10, z1: -2 },
+];
+
+// กล้องวงจรปิด 7 ตัว (ติดมุมเพดาน)
+export const CAMS = [
+  { id: 'living', name: 'ห้องนั่งเล่น', pos: [3.75, 2.8, 5.75], look: [-1.7, 0.7, 0.4], fov: 80 },
+  { id: 'kitchen', name: 'ห้องครัว', pos: [-4.3, 2.8, 5.75], look: [-8.7, 0.6, -0.8], fov: 78 },
+  { id: 'hall', name: 'ทางเดิน', pos: [0.95, 2.8, -2.3], look: [-0.25, 0.7, -9.6], fov: 72 },
+  { id: 'child', name: 'ห้องของต้น', pos: [-1.45, 2.8, -9.75], look: [-4.9, 0.5, -6.3], fov: 80 },
+  { id: 'bath', name: 'ห้องน้ำ', pos: [-1.45, 2.8, -2.25], look: [-5.0, 0.5, -5.6], fov: 80 },
+  { id: 'master', name: 'ห้องนอนใหญ่', pos: [1.45, 2.8, -2.25], look: [5.2, 0.4, -9.2], fov: 80 },
+  { id: 'yard', name: 'หน้าบ้าน', pos: [8.2, 3.4, 13.5], look: [2.0, 0.9, 5.0], fov: 66 },
 ];
 
 export function roomAt(x, z) {
@@ -45,8 +57,10 @@ export class World {
   // ---------- helpers ----------
   mat(opts) { return new THREE.MeshStandardMaterial(opts); }
 
-  box(w, h, d, mat, x, y, z, { uvScale = 0, parent = this.scene, shadow = true, collide = false, occlude = false, ry = 0 } = {}) {
-    const g = new THREE.BoxGeometry(w, h, d);
+  box(w, h, d, mat, x, y, z, { uvScale = 0, parent = this.scene, shadow = true, collide = false, occlude = false, ry = 0, round = true } = {}) {
+    const mn = Math.min(w, h, d);
+    // furniture gets softly bevelled edges (reads much more real on camera); walls stay sharp
+    const g = (!uvScale && round && mn > 0.025) ? new RoundedBoxGeometry(w, h, d, 2, Math.min(0.022, mn * 0.25)) : new THREE.BoxGeometry(w, h, d);
     if (uvScale) scaleBoxUV(g, w, h, d, uvScale, x - w / 2, y - h / 2, z - d / 2);
     const m = new THREE.Mesh(g, mat);
     m.position.set(x, y, z);
@@ -86,28 +100,40 @@ export class World {
     this.buildChild();
     this.buildBath();
     this.buildMaster();
+    this.buildOffice();
     this.buildExterior();
+    this.buildDetails();
     this.buildLights();
     this.buildDust();
   }
 
   makeMaterials() {
+    // every surface gets a normal map (+ roughness map) derived from its painted texture
+    const pbr = (map, opts, nStr = 2.5, rough = null) => {
+      const m = this.mat({ map, normalMap: TX.normalFrom(map, nStr), ...opts });
+      m.normalScale.set(1, 1);
+      if (rough) m.roughnessMap = TX.roughFrom(map, rough[0], rough[1]);
+      return m;
+    };
     const floorTex = TX.woodFloor(); floorTex.repeat.set(1, 1);
+    const panelTex = TX.woodPanel();
+    const wp1 = TX.stainedWallpaper([86, 96, 80]), wp2 = TX.stainedWallpaper([96, 80, 78]), wp3 = TX.stainedWallpaper([70, 88, 104]);
+    const tileTex = TX.tiles([140, 150, 140], 64), tileWTex = TX.tiles([150, 170, 170], 48);
     this.M = {
-      floor: this.mat({ map: floorTex, roughness: 0.78, bumpMap: floorTex, bumpScale: 1.2, color: 0xb09a88 }),
-      wall: this.mat({ map: TX.stainedWallpaper([86, 96, 80]), roughness: 0.92, color: 0xc8c0b0 }),
-      wallBed: this.mat({ map: TX.stainedWallpaper([96, 80, 78]), roughness: 0.92, color: 0xc0b8b0 }),
-      wallChild: this.mat({ map: TX.stainedWallpaper([70, 88, 104]), roughness: 0.92, color: 0xc0c0c0 }),
-      panel: this.mat({ map: TX.woodPanel(), roughness: 0.6, color: 0xa08070 }),
-      ceiling: this.mat({ map: TX.ceiling(), roughness: 0.95, color: 0x908a80 }),
-      tile: this.mat({ map: TX.tiles([140, 150, 140], 64), roughness: 0.35, color: 0xa0a8a0 }),
-      tileWall: this.mat({ map: TX.tiles([150, 170, 170], 48), roughness: 0.3, color: 0x9aa8a8 }),
-      wood: this.mat({ map: TX.woodPanel(), roughness: 0.55, color: 0x8a6048 }),
-      woodDark: this.mat({ map: TX.woodPanel(), roughness: 0.5, color: 0x4a3025 }),
+      floor: pbr(floorTex, { roughness: 1, color: 0xb09a88 }, 3.5, [0.55, 0.45]),
+      wall: pbr(wp1, { roughness: 1, color: 0xc8c0b0 }, 1.6, [0.85, 0.2]),
+      wallBed: pbr(wp2, { roughness: 1, color: 0xc0b8b0 }, 1.6, [0.85, 0.2]),
+      wallChild: pbr(wp3, { roughness: 1, color: 0xc0c0c0 }, 1.6, [0.85, 0.2]),
+      panel: pbr(panelTex, { roughness: 1, color: 0xa08070 }, 3, [0.5, 0.4]),
+      ceiling: pbr(TX.ceiling(), { roughness: 0.95, color: 0x908a80 }, 1.5),
+      tile: pbr(tileTex, { roughness: 1, color: 0xa0a8a0 }, 4, [0.25, 0.6]),
+      tileWall: pbr(tileWTex, { roughness: 1, color: 0x9aa8a8 }, 4, [0.2, 0.5]),
+      wood: pbr(panelTex, { roughness: 1, color: 0x8a6048 }, 3, [0.45, 0.4]),
+      woodDark: pbr(panelTex, { roughness: 1, color: 0x4a3025 }, 3, [0.4, 0.4]),
       trim: this.mat({ color: 0x2a1a10, roughness: 0.5 }),
-      sofa: this.mat({ map: TX.fabric([88, 26, 22]), roughness: 0.95 }),
-      blanketBlue: this.mat({ map: TX.fabric([40, 62, 96]), roughness: 0.95 }),
-      blanket: this.mat({ map: TX.fabric([120, 100, 70]), roughness: 0.95 }),
+      sofa: pbr(TX.fabric([88, 26, 22]), { roughness: 0.95 }, 2),
+      blanketBlue: pbr(TX.fabric([40, 62, 96]), { roughness: 0.95 }, 2),
+      blanket: pbr(TX.fabric([120, 100, 70]), { roughness: 0.95 }, 2),
       white: this.mat({ color: 0xc8c4b8, roughness: 0.6 }),
       ceramic: this.mat({ color: 0xd8dcd6, roughness: 0.15, metalness: 0.05 }),
       metal: this.mat({ color: 0x777777, roughness: 0.35, metalness: 0.85 }),
@@ -282,12 +308,85 @@ export class World {
     this.wall('z', 1.2, -10, -2, [D(-5, -4.1, { leaf: true, side: -1, name: 'ห้องนอน' })]);
     this.wall('z', 6, -10, -2, [W(-6.8, -5.4)], M.wallBed);
     // east piece of living north wall beyond x=4 is covered by master south wall
-    // front door (locked)
-    const fd = new THREE.Group(); fd.position.set(-0.6, 0, 6); this.scene.add(fd);
-    this.box(1.18, 2.17, 0.07, M.woodDark, 0.6, 1.085, 0, { parent: fd, occlude: true });
-    this.box(0.07, 0.07, 0.14, M.metal, 1.05, 1.0, 0, { parent: fd });
-    this.addCollider(0, 6, 1.2, 0.3);
-    this.addInteract({ pos: new THREE.Vector3(0, 1.1, 5.9), radius: 0.6, prompt: () => 'ประตูหน้าบ้าน', onUse: (g) => { g.audio.knock(new THREE.Vector3(0, 1.2, 6.3), 1, 0.4); g.toast('ประตูล็อกจากด้านนอก... ต้องอยู่จนถึงตีห้า'); } });
+    // office door (ประตูห้องเฝ้า) — solid lower half, dirty glass upper half
+    const pivot = new THREE.Group(); pivot.position.set(-0.6, 0, 6.02); this.scene.add(pivot);
+    const D2 = M.woodDark;
+    this.box(1.18, 1.12, 0.06, D2, 0.6, 0.56, 0, { parent: pivot });
+    this.box(0.13, 1.06, 0.06, D2, 0.065, 1.65, 0, { parent: pivot });
+    this.box(0.13, 1.06, 0.06, D2, 1.115, 1.65, 0, { parent: pivot });
+    this.box(1.18, 0.12, 0.06, D2, 0.6, 2.12, 0, { parent: pivot });
+    this.box(0.04, 0.96, 0.05, D2, 0.6, 1.6, 0, { parent: pivot });
+    const dg = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.96), new THREE.MeshPhysicalMaterial({ color: 0x9aa4a0, roughness: 0.25, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }));
+    dg.position.set(0.6, 1.6, 0); pivot.add(dg);
+    this.box(0.06, 0.06, 0.16, M.metal, 1.05, 1.0, 0, { parent: pivot });
+    this.refs.officeDoor = pivot;
+  }
+
+  // -------- OFFICE (ห้องเฝ้า) — where the player sits --------
+  buildOffice() {
+    const M = this.M, s = this.scene;
+    const W = (a, b, bottom = 0.9, top = 2.2) => ({ a, b, bottom, top, kind: 'window' });
+    this.wall('z', -2, 6, 9.5, [W(7.1, 8.5)]);
+    this.wall('z', 2, 6, 9.5, []);
+    this.wall('x', 9.5, -2, 2, []);
+    const fl = new THREE.Mesh(new THREE.PlaneGeometry(4, 3.5), M.floor); fl.rotation.x = -Math.PI / 2; fl.position.set(0, 0.002, 7.75); fl.receiveShadow = true; s.add(fl);
+    const ce = new THREE.Mesh(new THREE.PlaneGeometry(4, 3.5), M.ceiling); ce.rotation.x = Math.PI / 2; ce.position.set(0, H, 7.75); s.add(ce);
+    this.box(4.6, 0.2, 4.2, M.black, 0, H + 0.12, 7.8, { round: false });
+    // desk
+    const desk = new THREE.Group(); desk.position.set(0.62, 0, 8.05); s.add(desk);
+    this.box(1.7, 0.05, 0.75, M.wood, 0, 0.76, 0, { parent: desk });
+    this.box(0.45, 0.72, 0.7, M.woodDark, 0.6, 0.37, 0, { parent: desk });
+    for (const dy of [0.2, 0.45]) this.box(0.4, 0.2, 0.02, M.wood, 0.6, dy, 0.36, { parent: desk });
+    this.box(0.04, 0.72, 0.7, M.woodDark, -0.82, 0.37, 0, { parent: desk });
+    // CRT monitor
+    const mon = new THREE.Group(); mon.position.set(0, 0.785, -0.1); desk.add(mon);
+    const crtM = this.mat({ color: 0x2c2a26, roughness: 0.45 });
+    this.box(0.56, 0.46, 0.46, crtM, 0, 0.25, 0, { parent: mon });
+    this.box(0.4, 0.3, 0.2, crtM, 0, 0.22, -0.3, { parent: mon });
+    this.box(0.3, 0.03, 0.24, crtM, 0, 0.015, 0, { parent: mon });
+    const scrC = document.createElement('canvas'); scrC.width = 256; scrC.height = 192;
+    const scrTex = new THREE.CanvasTexture(scrC); scrTex.colorSpace = THREE.SRGBColorSpace;
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.33), new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: scrTex, emissiveIntensity: 1.1, roughness: 0.7, metalness: 0.0 }));
+    scr.position.set(0, 0.27, 0.232); mon.add(scr);
+    this.refs.crt = { canvas: scrC, ctx: scrC.getContext('2d'), tex: scrTex, mesh: scr };
+    // keyboard, mug, papers, walkie-talkie
+    this.box(0.42, 0.025, 0.15, this.mat({ color: 0x3a3832, roughness: 0.6 }), 0, 0.8, 0.22, { parent: desk });
+    const mug = this.cyl(0.04, 0.035, 0.1, this.mat({ color: 0xa8a090, roughness: 0.4 }), 0.42, 0.835, 0.15, 16, desk); void mug;
+    const paperM = this.mat({ map: TX.noteTexture(), roughness: 0.9 });
+    for (const [x, z, r] of [[-0.45, 0.18, 0.2], [-0.38, 0.05, -0.3]]) { const p = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.29), paperM); p.rotation.x = -Math.PI / 2; p.rotation.z = r; p.position.set(x, 0.79, z); p.receiveShadow = true; desk.add(p); }
+    this.box(0.06, 0.18, 0.04, this.mat({ color: 0x151515, roughness: 0.5 }), 0.65, 0.88, -0.1, { parent: desk });
+    // banker's lamp (green shade)
+    const lamp = new THREE.Group(); lamp.position.set(-0.6, 0.785, -0.18); desk.add(lamp);
+    const brass = this.mat({ color: 0x8a6a2a, metalness: 0.9, roughness: 0.35 });
+    this.cyl(0.08, 0.09, 0.03, brass, 0, 0.015, 0, 20, lamp);
+    this.cyl(0.012, 0.012, 0.32, brass, 0, 0.17, 0, 8, lamp);
+    const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.13, 0.1, 24, 1, true), this.mat({ color: 0x1a4a2a, roughness: 0.25, metalness: 0.2, side: THREE.DoubleSide }));
+    shade.position.set(0, 0.37, 0); lamp.add(shade);
+    // desk fan (พัดลมตั้งโต๊ะ)
+    const fan = new THREE.Group(); fan.position.set(0.7, 0.785, -0.15); fan.rotation.y = -0.5; desk.add(fan);
+    const fanM = this.mat({ color: 0x4a6a8a, roughness: 0.4 });
+    this.cyl(0.09, 0.1, 0.03, fanM, 0, 0.015, 0, 20, fan);
+    this.cyl(0.012, 0.012, 0.22, fanM, 0, 0.13, 0, 8, fan);
+    const blades = new THREE.Group(); blades.position.set(0, 0.27, 0.05); fan.add(blades);
+    for (let i = 0; i < 3; i++) { const b = new THREE.Mesh(new THREE.CircleGeometry(0.06, 12), this.mat({ color: 0x9ab0c0, transparent: true, opacity: 0.7, side: THREE.DoubleSide })); b.position.set(Math.cos(i * 2.094) * 0.05, Math.sin(i * 2.094) * 0.05, 0); b.scale.set(1, 0.55, 1); b.rotation.z = i * 2.094; blades.add(b); }
+    const cage = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 8), this.mat({ color: 0x8a9aa8, wireframe: true, metalness: 0.8, roughness: 0.3 })); cage.scale.z = 0.35; cage.position.copy(blades.position); fan.add(cage);
+    this.anim.push((dt) => { blades.rotation.z += dt * 18; fan.rotation.y = -0.5 + Math.sin(performance.now() / 2600) * 0.5; });
+    // control panel on east wall (radio remote + water valve)
+    const panel = new THREE.Group(); panel.position.set(1.9, 1.3, 8.4); panel.rotation.y = -Math.PI / 2; s.add(panel);
+    const pm = this.mat({ color: 0x5a5e58, roughness: 0.5, metalness: 0.6 });
+    this.box(0.7, 0.55, 0.1, pm, 0, 0, 0, { parent: panel });
+    const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.015, 8, 24), this.mat({ color: 0x9a1a14, roughness: 0.4 })); wheel.position.set(-0.17, 0, 0.08); panel.add(wheel);
+    for (let i = 0; i < 3; i++) { const sp = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.012, 0.012), wheel.material); sp.rotation.z = i * 1.047; wheel.add(sp); }
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.015, 8, 6), new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0x30ff40, emissiveIntensity: 2 })); led.position.set(0.2, 0.15, 0.06); panel.add(led);
+    const led2 = new THREE.Mesh(new THREE.SphereGeometry(0.015, 8, 6), new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xff3020, emissiveIntensity: 0 })); led2.position.set(0.2, 0.08, 0.06); panel.add(led2);
+    this.box(0.18, 0.12, 0.04, this.mat({ color: 0x1a1a1a }), 0.15, -0.12, 0.06, { parent: panel });
+    this.refs.panel = { wheel, ledOk: led, ledWarn: led2 };
+    // calendar + rules sheet on the east wall
+    const cal = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.42), this.mat({ map: TX.calendar(), roughness: 0.9 })); cal.position.set(1.915, 1.75, 7.3); cal.rotation.y = -Math.PI / 2; s.add(cal);
+    const rule = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.29), paperM); rule.position.set(1.915, 1.45, 6.85); rule.rotation.set(0, -Math.PI / 2, 0.05); s.add(rule);
+    // shelf with boxes
+    this.box(0.3, 0.03, 1.0, M.wood, -1.82, 1.9, 8.6);
+    for (let i = 0; i < 3; i++) this.box(0.25, 0.2 + i * 0.04, 0.25, this.mat({ map: TX.fabric([120 + i * 8, 100, 70]), roughness: 1 }), -1.82, 2.02 + i * 0.02, 8.25 + i * 0.32);
   }
 
   // -------- LIVING ROOM --------
@@ -369,8 +468,9 @@ export class World {
     // side table + lamp near sofa
     this.box(0.4, 0.55, 0.4, M.woodDark, -0.6, 0.275, 0.7, { collide: true });
     // plant pot
-    this.cyl(0.2, 0.15, 0.35, M.jar, 3.6, 0.175, 5.5);
+    const pot = this.cyl(0.2, 0.15, 0.35, M.jar, 3.6, 0.175, 5.5);
     const leaves = new THREE.Mesh(new THREE.SphereGeometry(0.35, 8, 6), this.mat({ color: 0x1a2a14, roughness: 0.9 })); leaves.position.set(3.6, 0.7, 5.5); leaves.scale.y = 1.4; leaves.castShadow = true; s.add(leaves);
+    this.refs.plant = [pot, leaves];
     // hiding spot: behind sofa
     this.hidingSpots.push({ id: 'sofa', name: 'หลังโซฟา', room: 'living', pos: new THREE.Vector3(-1.2, 0.35, 2.2), eyes: new THREE.Vector3(-1.08, 0.75, 2.4), eyesDir: Math.PI / 2 });
   }
@@ -455,6 +555,7 @@ export class World {
     this.box(1.4, 0.05, 0.8, M.wood, -7, 0.76, 2.5, { collide: true });
     for (const [dx, dz] of [[-0.6, -0.33], [0.6, -0.33], [-0.6, 0.33], [0.6, 0.33]]) this.box(0.05, 0.74, 0.05, M.woodDark, -7 + dx, 0.37, 2.5 + dz);
     const c1 = this.chair(M.wood); c1.position.set(-7, 0, 1.75); s.add(c1);
+    this.refs.kitchenChair1 = c1;
     const c2 = this.chair(M.wood); c2.position.set(-7, 0, 3.25); c2.rotation.y = Math.PI; s.add(c2);
     this.addCollider(-7, 1.75, 0.45, 0.45); const c2col = this.addCollider(-7, 3.25, 0.45, 0.45);
     this.refs.kitchenChair = { obj: c2, col: c2col };
@@ -473,7 +574,7 @@ export class World {
     // phone table
     this.box(0.4, 0.75, 0.4, M.woodDark, 0.85, 0.375, -2.7, { collide: true });
     const phone = this.box(0.2, 0.08, 0.15, this.mat({ color: 0x101010, roughness: 0.3 }), 0.85, 0.79, -2.7);
-    void phone;
+    this.refs.phone = phone;
     // portraits
     const pt = TX.familyPhoto('normal');
     const hp = [];
@@ -507,6 +608,7 @@ export class World {
     const b2 = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 10), bearM); b2.position.y = 0.21; bear.add(b2);
     for (const dx of [-0.05, 0.05]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 6), bearM); e.position.set(dx, 0.27, 0); bear.add(e); }
     bear.traverse(o => o.castShadow = true);
+    this.refs.bear = bear;
     // wardrobe
     const wr = new THREE.Group(); wr.position.set(-3.2, 0, -6.4); s.add(wr);
     this.box(1.0, 1.9, 0.55, M.woodDark, 0, 0.95, 0, { parent: wr });
@@ -605,8 +707,8 @@ export class World {
   buildExterior() {
     const M = this.M, s = this.scene;
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), M.grass); ground.rotation.x = -Math.PI / 2; ground.position.y = -0.02; ground.receiveShadow = true; s.add(ground);
-    // porch
-    this.box(5, 0.1, 2, M.wood, 0, -0.03, 7.1);
+    // stone path to the office
+    for (let i = 0; i < 6; i++) this.box(0.6, 0.06, 0.45, this.mat({ color: 0x5a5852, roughness: 0.95 }), 2.6 + i * 0.75, 0.01, 10 + Math.sin(i) * 0.3, { shadow: false });
     // sky dome
     const sky = new THREE.Mesh(new THREE.SphereGeometry(90, 32, 16), new THREE.MeshBasicMaterial({ map: TX.skyTexture(), side: THREE.BackSide, fog: false }));
     sky.position.set(0, -20, 0); s.add(sky);
@@ -623,7 +725,11 @@ export class World {
     this.box(0.5, 0.45, 0.5, this.mat({ color: 0xb0a080 }), 0, 1.6, 0, { parent: sh });
     const roof = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.5, 4), this.mat({ color: 0x7a2a1a, roughness: 0.6 })); roof.position.set(0, 2.08, 0); roof.rotation.y = Math.PI / 4; sh.add(roof);
     const candle = new THREE.PointLight(0xff9040, 1.2, 4, 2); candle.position.set(0, 1.5, 0.4); sh.add(candle);
-    this.anim.push(() => { candle.intensity = 1.0 + Math.random() * 0.5; });
+    const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: TX.soft('255,170,80'), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })); flame.scale.setScalar(0.35); flame.position.set(0, 1.45, 0.3); sh.add(flame);
+    this.refs.candle = { light: candle, flame, color: new THREE.Color(0xff9040), override: null };
+    this.anim.push(() => { const c = this.refs.candle; candle.intensity = 1.0 + Math.random() * 0.5; candle.color.copy(c.override || c.color); flame.material.color.copy(c.override || c.color); });
+    // offerings: tiny figurines & red drinks (น้ำแดง) at the spirit house
+    for (let i = 0; i < 3; i++) this.cyl(0.025, 0.025, 0.12, this.mat({ color: 0xb01818, roughness: 0.2, transparent: true, opacity: 0.85 }), -0.2 + i * 0.12, 1.43, 0.25, 8, sh);
     // canal water east
     const canal = new THREE.Mesh(new THREE.PlaneGeometry(14, 200), this.mat({ color: 0x050a0e, roughness: 0.08, metalness: 0.9 }));
     canal.rotation.x = -Math.PI / 2; canal.position.set(22, 0.0, 0); s.add(canal);
@@ -648,17 +754,23 @@ export class World {
       ['child', -3.6, -8, 10, 0xffc080, 'pendant'],
       ['bath', -3.6, -4, 9, 0xcfe8ff, 'tube'],
       ['master', 3.6, -6, 11, 0xffa070, 'pendant'],
+      ['office', 0.02, 7.87, 3.2, 0xffd8a0, 'lamp'],
     ];
+    const glowTex = TX.soft('255,220,170');
     for (const [id, x, z, I, col, kind] of defs) {
-      const y = kind === 'tube' ? H - 0.12 : H - 0.55;
-      const L = new THREE.PointLight(col, I, 13, 1.7);
+      const y = kind === 'tube' ? H - 0.12 : kind === 'lamp' ? 1.12 : H - 0.55;
+      const L = new THREE.PointLight(col, I, kind === 'lamp' ? 7 : 13, 1.7);
       L.position.set(x, y - 0.1, z);
+      // one point light at a time casts shadows (the room on screen) — set up all of them
+      L.shadow.mapSize.set(1024, 1024); L.shadow.bias = -0.004; L.shadow.normalBias = 0.03; L.shadow.camera.near = 0.15; L.shadow.camera.far = 14;
       s.add(L);
       const bulbMat = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: col, emissiveIntensity: 3 });
       let bulb;
       if (kind === 'tube') {
         bulb = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.0, 8), bulbMat); bulb.rotation.z = Math.PI / 2; bulb.position.set(x, y, z);
         this.box(1.1, 0.05, 0.1, this.M.white, x, H - 0.05, z, { shadow: false });
+      } else if (kind === 'lamp') {
+        bulb = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), bulbMat); bulb.position.set(x, y, z);
       } else {
         bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), bulbMat); bulb.position.set(x, y, z);
         this.box(0.01, 0.5, 0.01, this.M.black, x, H - 0.25, z, { shadow: false });
@@ -668,8 +780,48 @@ export class World {
         }
       }
       s.add(bulb);
-      this.lights[id] = { light: L, bulb, bulbMat, base: I, col: new THREE.Color(col), factor: 1, flicker: 0, override: null, dead: 0 };
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: col, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+      glow.position.copy(bulb.position); glow.scale.setScalar(kind === 'tube' ? 1.4 : kind === 'lamp' ? 0.35 : 0.9); s.add(glow);
+      this.lights[id] = { light: L, bulb, bulbMat, glow, base: I, col: new THREE.Color(col), factor: 1, flicker: 0, override: null, dead: 0 };
     }
+  }
+
+  // small details that sell realism on camera: ceiling fan, cobwebs, camera domes, clutter
+  buildDetails() {
+    const s = this.scene, M = this.M;
+    // ceiling fan (living room)
+    const fan = new THREE.Group(); fan.position.set(-1.2, H - 0.05, 0.9); s.add(fan);
+    const fm = this.mat({ color: 0x3a3028, roughness: 0.5, metalness: 0.3 });
+    this.cyl(0.02, 0.02, 0.3, fm, 0, -0.15, 0, 8, fan);
+    this.cyl(0.12, 0.09, 0.1, fm, 0, -0.33, 0, 20, fan);
+    const blades = new THREE.Group(); blades.position.y = -0.36; fan.add(blades);
+    for (let i = 0; i < 4; i++) { const b = this.box(0.62, 0.012, 0.13, M.wood, 0.38, 0, 0, { parent: blades }); const pv = new THREE.Group(); pv.rotation.y = i * Math.PI / 2; pv.add(b); b.rotation.x = 0.12; blades.add(pv); }
+    this.refs.fan = { blades, speed: 2.2 };
+    this.anim.push((dt) => { blades.rotation.y += dt * this.refs.fan.speed; });
+    // cobwebs in ceiling corners
+    const webM = new THREE.MeshBasicMaterial({ map: TX.cobweb(), transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false });
+    const corners = [[-3.9, -1.9, 0], [-9.9, 5.9, 1], [-9.9, -1.9, 0], [-5.9, -9.9, 0], [5.9, -9.9, 3], [-5.9, -2.1, 1], [5.9, -2.1, 2], [-3.9, 5.9, 1]];
+    for (const [x, z, k] of corners) {
+      const w = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.7), webM);
+      w.position.set(x + (k === 0 || k === 1 ? 0.25 : -0.25) * (k === 1 ? 1 : 1), H - 0.25, z + (k === 1 || k === 2 ? -0.25 : 0.25));
+      w.rotation.set(-0.6, Math.PI / 4 + k * Math.PI / 2, 0);
+      s.add(w);
+    }
+    // physical CCTV domes with red LEDs
+    const domeM = this.mat({ color: 0xd8d8d0, roughness: 0.3 });
+    const lensM = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.05, metalness: 0.8 });
+    const ledM = new THREE.MeshBasicMaterial({ color: 0xff2010 });
+    for (const c of CAMS) {
+      if (c.id === 'yard') continue;
+      const g = new THREE.Group(); g.position.set(c.pos[0], H - 0.06, c.pos[2]); s.add(g);
+      this.box(0.14, 0.06, 0.14, domeM, 0, 0, 0, { parent: g, shadow: false });
+      const lens = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), lensM); lens.position.y = -0.04; g.add(lens);
+      const led = new THREE.Mesh(new THREE.SphereGeometry(0.008, 6, 4), ledM); led.position.set(0.05, -0.03, 0.05); g.add(led);
+    }
+    // hanging calendar in kitchen, extra clutter
+    const cal = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.42), this.mat({ map: TX.calendar(), roughness: 0.9 })); cal.position.set(-9.91, 1.7, 4.2); cal.rotation.y = Math.PI / 2; s.add(cal);
+    for (let i = 0; i < 6; i++) this.box(0.05 + Math.random() * 0.03, 0.22 + Math.random() * 0.08, 0.16, this.mat({ color: [0x6a2a1a, 0x2a3a5a, 0x5a5a2a, 0x3a2a3a][i % 4], roughness: 0.8 }), -2.4 + i * 0.075, 0.95, -9.75);
+    void M;
   }
 
   setLightColor(id, hex) { const l = this.lights[id]; l.override = hex == null ? null : new THREE.Color(hex); }
@@ -689,6 +841,7 @@ export class World {
       l.light.color.copy(c);
       l.bulbMat.emissive.copy(c);
       l.bulbMat.emissiveIntensity = 3 * f;
+      l.glow.material.color.copy(c); l.glow.material.opacity = 0.35 * Math.min(1, f);
     }
   }
 

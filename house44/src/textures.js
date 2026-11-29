@@ -8,7 +8,7 @@ export function rr(a, b) { return a + (b - a) * rand(); }
 function canvas(w, h) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
-  return [c, c.getContext('2d')];
+  return [c, c.getContext('2d', { willReadFrequently: true })];
 }
 
 export function toTex(c, repeat = true, srgb = true) {
@@ -500,5 +500,71 @@ export function noteTexture() {
   ctx.strokeStyle = 'rgba(30,30,60,0.6)';
   for (let y = 36; y < H - 30; y += 22) { ctx.beginPath(); ctx.moveTo(20, y); for (let x = 20; x < rr(120, W - 20); x += 8) ctx.lineTo(x, y + rr(-2, 2)); ctx.stroke(); }
   grime(ctx, W, H, 8, '100,80,40', 70, 0.4);
+  return toTex(c, false);
+}
+
+// ---------- NORMAL MAP from a color texture (Sobel on luminance) ----------
+export function normalFrom(tex, strength = 2.5, invert = false) {
+  const src = tex.image; const w = src.width, h = src.height;
+  const d = src.getContext('2d').getImageData(0, 0, w, h).data;
+  const L = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) L[i] = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) / 255;
+  const [c, ctx] = canvas(w, h);
+  const out = ctx.createImageData(w, h); const o = out.data;
+  const s = invert ? -strength : strength;
+  for (let y = 0; y < h; y++) {
+    const y0 = ((y - 1 + h) % h) * w, y1 = y * w, y2 = ((y + 1) % h) * w;
+    for (let x = 0; x < w; x++) {
+      const x0 = (x - 1 + w) % w, x2 = (x + 1) % w;
+      const dx = (L[y0 + x2] + 2 * L[y1 + x2] + L[y2 + x2]) - (L[y0 + x0] + 2 * L[y1 + x0] + L[y2 + x0]);
+      const dy = (L[y2 + x0] + 2 * L[y2 + x] + L[y2 + x2]) - (L[y0 + x0] + 2 * L[y0 + x] + L[y0 + x2]);
+      let nx = -dx * s, ny = dy * s, nz = 1;
+      const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+      const i = (y1 + x) * 4;
+      o[i] = (nx * 0.5 + 0.5) * 255; o[i + 1] = (ny * 0.5 + 0.5) * 255; o[i + 2] = (nz * 0.5 + 0.5) * 255; o[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(out, 0, 0);
+  const t = toTex(c, true, false);
+  t.repeat.copy(tex.repeat);
+  return t;
+}
+
+// roughness map: darker (dirtier / gaps) = rougher, with a base offset
+export function roughFrom(tex, base = 0.6, amount = 0.35) {
+  const src = tex.image; const w = src.width, h = src.height;
+  const d = src.getContext('2d').getImageData(0, 0, w, h).data;
+  const [c, ctx] = canvas(w, h);
+  const out = ctx.createImageData(w, h); const o = out.data;
+  for (let i = 0; i < w * h; i++) {
+    const l = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) / 255;
+    const r = Math.max(0, Math.min(1, base + (0.5 - l) * amount * 2)) * 255;
+    o[i * 4] = o[i * 4 + 1] = o[i * 4 + 2] = r; o[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(out, 0, 0);
+  return toTex(c, true, false);
+}
+
+export function cobweb() {
+  const S = 256; const [c, ctx] = canvas(S, S);
+  ctx.strokeStyle = 'rgba(220,220,210,0.55)'; ctx.lineWidth = 0.8;
+  const spokes = 9;
+  for (let i = 0; i < spokes; i++) { const a = (i / (spokes - 1)) * Math.PI / 2; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * S * rr(0.8, 1), Math.sin(a) * S * rr(0.8, 1)); ctx.stroke(); }
+  for (let r = 18; r < S; r += rr(12, 22)) {
+    ctx.beginPath();
+    for (let i = 0; i < spokes; i++) { const a = (i / (spokes - 1)) * Math.PI / 2; const rr2 = r * rr(0.92, 1.05); const x = Math.cos(a) * rr2, y = Math.sin(a) * rr2; if (i === 0) ctx.moveTo(x, y); else ctx.quadraticCurveTo(Math.cos(a - 0.1) * r * 0.9, Math.sin(a - 0.1) * r * 0.9, x, y); }
+    ctx.stroke();
+  }
+  return toTex(c, false);
+}
+
+export function calendar() {
+  const W = 256, H = 360; const [c, ctx] = canvas(W, H);
+  ctx.fillStyle = '#d8d0bc'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#8a1a14'; ctx.fillRect(0, 0, W, 60);
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 30px Tahoma, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('ก.ค. 2540', W / 2, 42);
+  ctx.fillStyle = '#2a2016'; ctx.font = '16px Tahoma, sans-serif';
+  for (let i = 0; i < 31; i++) { const x = 22 + (i % 7) * 35, y = 100 + Math.floor(i / 7) * 46; ctx.fillText(String(i + 1), x + 6, y); if (i === 13) { ctx.strokeStyle = '#a01010'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x + 6, y - 6, 15, 0, 7); ctx.stroke(); } }
+  grime(ctx, W, H, 12, '80,60,30', 80, 0.5);
   return toTex(c, false);
 }
