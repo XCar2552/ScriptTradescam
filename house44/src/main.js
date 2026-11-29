@@ -17,7 +17,7 @@ import { ICON, TYPES, buildMap } from './ui.js';
 
 const HOUR_LEN = 120;     // 1 ชั่วโมงในเกม = 2 นาทีจริง (00:00 → 05:00 = 10 นาที)
 const END_HOUR = 5;
-const MEMO_TIME = 60;     // ช่วงจำบ้านก่อนเที่ยงคืน
+const MEMO_TIME = 90;     // 23:00 → 00:00 บ้านยังปกติ (ผู้เล่นดูให้คุ้นตาเอง ไม่มีป้ายบอก)
 const REPORT_TIME = 2.2;
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -26,12 +26,12 @@ const DEBUG = new URLSearchParams(location.search).has('debug');
 const FinalShader = {
   uniforms: {
     tDiffuse: { value: null }, uTime: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) },
-    uCCTV: { value: 1 }, uIR: { value: 0 }, uSwitch: { value: 0 }, uSignal: { value: 0 }, uBlue: { value: 0 },
+    uAspect: { value: 1.78 }, uCCTV: { value: 1 }, uIR: { value: 0 }, uSwitch: { value: 0 }, uSignal: { value: 0 }, uBlue: { value: 0 },
     uVig: { value: 0 }, uRed: { value: 0 }, uDistort: { value: 0 }, uDawn: { value: 0 }, uGrain: { value: 0.05 },
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
   fragmentShader: `
-    uniform sampler2D tDiffuse; uniform vec2 uRes;
+    uniform sampler2D tDiffuse; uniform vec2 uRes; uniform float uAspect;
     uniform float uTime,uCCTV,uIR,uSwitch,uSignal,uBlue,uVig,uRed,uDistort,uDawn,uGrain;
     varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }
@@ -39,7 +39,8 @@ const FinalShader = {
       vec2 uv = vUv;
       vec2 c = uv - 0.5;
       // CCTV wide-angle lens (barrel distortion)
-      float r2 = dot(c, c);
+      vec2 cc = c * vec2(uAspect, 1.0);
+      float r2 = dot(cc, cc) / (1.0 + uAspect*uAspect) * 2.0;   // radial in screen space, not in stretched uv
       uv = mix(uv, 0.5 + c * (1.0 + 0.16*r2 + 0.09*r2*r2) * 0.93, uCCTV);
       // interference: horizontal tearing
       float tear = (uSwitch*0.06 + uDistort*0.004 + uBlue*0.004) * (hash(vec2(floor(uv.y*90.0), floor(uTime*24.0))) - 0.5);
@@ -203,8 +204,15 @@ class Game {
 
   resize() {
     const a = innerWidth / innerHeight;
-    for (const id in this.cams) { this.cams[id].aspect = a; this.cams[id].updateProjectionMatrix(); }
-    this.officeCam.aspect = a; this.officeCam.fov = a < 1 ? 85 : 68; this.officeCam.updateProjectionMatrix();
+    // keep the horizontal field of view of a 16:9 screen: ultra-wide phones would otherwise get a stretched fisheye
+    const fit = (baseV) => {
+      const ref = 16 / 9;
+      const hf = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(baseV) / 2) * ref);
+      return Math.min(100, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(hf / 2) / a)));
+    };
+    for (const id in this.cams) { const c = this.cams[id]; c.aspect = a; c.fov = fit(c.userData.def.fov); c.updateProjectionMatrix(); }
+    this.officeCam.aspect = a; this.officeCam.fov = fit(66); this.officeCam.updateProjectionMatrix();
+    this.final.uniforms.uAspect.value = a;
     this.renderer.setSize(innerWidth, innerHeight);
     this.composer.setSize(innerWidth, innerHeight);
     this.ao.setSize(innerWidth * this.pr, innerHeight * this.pr);
@@ -227,6 +235,7 @@ class Game {
     $('restart').onclick = () => location.reload();
     $('rotateOk').onclick = () => document.body.classList.add('portrait-ok');
     $('pauseBtn').onclick = () => this.pause();
+    $('hint').addEventListener('click', () => $('hint').classList.remove('show'));
     $('bIR').onclick = () => this.toggleIR();
     $('bReport').onclick = () => this.openReport();
     $('bMon').onclick = () => this.toggleMonitor();
@@ -304,8 +313,7 @@ class Game {
     this.phase = 'memorize'; this.memoT = MEMO_TIME;
     this.setMonitor(true, true);
     this.setCam('living', true);
-    this.showBanner();
-    this.hint('memo', 'นี่คือ<b>ช่วงจำบ้าน</b> — สลับดูกล้องทุกตัว (แตะผังบ้านมุมขวา หรือกด 1–7) แล้วจำตำแหน่งของทุกอย่างไว้<br>หลังเที่ยงคืน อะไรที่เปลี่ยนไปคือ<b>ความผิดปกติ</b>', 11);
+
   }
 
   enterMobileMode() {
@@ -331,8 +339,7 @@ class Game {
     this.phase = 'night'; this.time = 0;
     $('banner').classList.add('hidden'); document.body.classList.remove('banner-on');
     this.audio.bell(this.world.refs.clock.pos, 1);
-    this.subtitle('🕛 <b>เที่ยงคืน</b> — กะเฝ้ากล้องเริ่มแล้ว', 3);
-    setTimeout(() => this.hint('report', 'เจออะไรเปลี่ยนไป → กด <b>รายงาน</b> แล้วเลือก<b>ประเภท</b> (รายงานได้เฉพาะกล้องที่เปิดอยู่)<br>และอย่าลืม <b>ค้างปุ่มวิทยุ</b> เมื่อแถบวิทยุใกล้หมด'), 1200);
+    this.toast('🕛 <b>เที่ยงคืน</b>');
   }
 
   pause() {
@@ -508,7 +515,7 @@ class Game {
   }
 
   clockText() {
-    if (this.phase === 'memorize') return '23:59';
+    if (this.phase === 'memorize' || this.phase === 'menu') { const m = Math.min(59, Math.floor((MEMO_TIME - this.memoT) / MEMO_TIME * 60)); return `23:${String(m).padStart(2, '0')}`; }
     const mins = Math.floor((this.time / HOUR_LEN) * 60);
     return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
   }
@@ -517,8 +524,6 @@ class Game {
   updateClock(dt) {
     if (this.phase === 'memorize') {
       this.memoT -= dt;
-      const n = $('memoT'); if (n) n.textContent = Math.max(0, Math.ceil(this.memoT));
-      const s = $('memoSeen'); if (s) s.textContent = this.visited.size;
       if (this.memoT <= 0) this.startNight();
       return;
     }
@@ -635,7 +640,7 @@ class Game {
 
   updateHUD() {
     $('clockTime').textContent = this.clockText();
-    $('clockHour').textContent = this.phase === 'memorize' ? 'ก่อนเที่ยงคืน' : this.hour === 0 ? 'เที่ยงคืน' : `ตี ${this.hour}`;
+    $('clockHour').textContent = this.phase === 'memorize' ? 'ห้าทุ่ม' : this.hour === 0 ? 'เที่ยงคืน' : `ตี ${this.hour}`;
     $('sanityBar').style.width = this.sanity + '%';
     $('sanityBar').classList.toggle('low', this.sanity < 35);
     $('irBar').style.width = this.irBattery + '%';
@@ -651,9 +656,8 @@ class Game {
     $('bLight').classList.toggle('warn', this.grandma.state === 'door');
     if (this.reporting) $('reportingBar').style.width = Math.min(100, this.reporting.t / REPORT_TIME * 100) + '%';
     const s = Math.floor(this.time % 60), m = Math.floor(this.time / 60) % 60;
-    $('stamp').textContent = this.phase === 'memorize' ? `14/07/2540 23:59:${String(Math.floor(MEMO_TIME - this.memoT) % 60).padStart(2, '0')}` : `15/07/2540 ${this.clockText()}:${String(Math.floor((this.time * 30) % 60)).padStart(2, '0')}`;
+    $('stamp').textContent = this.phase === 'memorize' ? `14/07/2540 ${this.clockText()}:${String(Math.floor(((MEMO_TIME - this.memoT) * 40) % 60)).padStart(2, '0')}` : `15/07/2540 ${this.clockText()}:${String(Math.floor((this.time * 30) % 60)).padStart(2, '0')}`;
     void s; void m;
-    document.querySelectorAll('.mroom').forEach(el => el.classList.toggle('seen', this.phase === 'memorize' && this.visited.has(el.dataset.room)));
     if (DEBUG) $('debug').textContent = `pr ${this.pr.toFixed(2)} ao ${this.ao.enabled} | fps ${Math.round(1 / this._dt)} | ${this.anomalies.active.map(a => a.id + '@' + a.room).join(',')} | g ${this.grandma.state}:${this.grandma.room} b ${this.boy.state}${this.boy.spot ? ':' + this.boy.spot.room : ''} m ${this.mother.state} f ${this.father.level.toFixed(2)}`;
   }
 

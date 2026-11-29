@@ -72,7 +72,7 @@ button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
 #toast.good{border-color:rgba(125,255,160,.55)}#toast.bad{border-color:rgba(255,80,60,.65)}
 #subtitle{position:absolute;left:50%;bottom:calc(var(--btn) * 1.25 + 52px + env(safe-area-inset-bottom));transform:translateX(-50%);font:400 19px var(--f-body);text-align:center;max-width:min(760px,62vw);text-shadow:0 0 6px #000,0 0 16px #000;opacity:0;transition:opacity .5s}
 #subtitle.show{opacity:1}
-#hint{position:absolute;left:max(18px,env(safe-area-inset-left));top:calc(max(14px,env(safe-area-inset-top)) + 58px);max-width:min(380px,38vw);background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px;padding:11px 15px;font:400 13.5px/1.55 var(--f-body);opacity:0;transform:translateY(-6px);transition:all .45s}
+#hint{pointer-events:auto;cursor:pointer;position:absolute;left:max(18px,env(safe-area-inset-left));top:calc(max(14px,env(safe-area-inset-top)) + 58px);max-width:min(380px,38vw);background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px;padding:11px 15px;font:400 13.5px/1.55 var(--f-body);opacity:0;transform:translateY(-6px);transition:all .45s}
 #hint.show{opacity:1;transform:none}
 #hint i{color:#bdb39d}
 
@@ -169,6 +169,28 @@ body.touch{--btn:58px;--s:7px}
   #hint{max-width:none;right:16px}#subtitle{max-width:90vw;bottom:calc(var(--s) * 19.5 + 170px)}
   body.touch.playing:not(.portrait-ok) #rotate{display:grid}.stats{grid-template-columns:repeat(2,1fr)}
 }
+/* phones: compact, icon-only chrome so the feed stays clear */
+body.touch .cbtn .lb{display:none}
+body.touch #camLabel small{display:none}
+@media (max-height:500px){
+  body.touch{--btn:44px;--s:5px}
+  body.touch #holds,body.touch #actions{gap:10px;bottom:calc(12px + env(safe-area-inset-bottom))}
+  body.touch #holds{left:max(14px,env(safe-area-inset-left))}
+  body.touch #mapWrap{right:max(12px,env(safe-area-inset-right));bottom:calc(8px + env(safe-area-inset-bottom));padding:5px 5px 3px;border-radius:10px}
+  body.touch #mapCap{display:none}
+  body.touch .mroom{font-size:9px}
+  body.touch .top{padding:max(8px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 0 max(12px,env(safe-area-inset-left))}
+  body.touch #camLabel{font-size:11px}
+  body.touch #clockTime{font-size:19px}
+  body.touch #clockHour{font-size:10px}
+  body.touch #meters{width:78px;font-size:0;margin-top:4px}
+  body.touch .meter{margin:2px 0 4px;height:2px}
+  body.touch #hint{left:50%;right:auto;transform:translateX(-50%);top:calc(max(8px,env(safe-area-inset-top)) + 4px);max-width:44vw;font-size:11.5px;padding:7px 10px;border-radius:10px}
+  body.touch #hint.show{transform:translateX(-50%)}
+  body.touch #toast{top:calc(max(8px,env(safe-area-inset-top)) + 26px);left:max(48px,calc(env(safe-area-inset-left) + 48px));transform:none;font-size:12px;padding:5px 12px;max-width:40vw}
+  body.touch #subtitle{font-size:13px;bottom:calc(var(--btn) * 1.2 + 26px);max-width:48vw}
+  body.touch #pauseBtn{top:calc(max(8px,env(safe-area-inset-top)) + 22px);left:max(12px,env(safe-area-inset-left));width:28px;height:28px}
+}
 @media (prefers-reduced-motion:reduce){#title,.cbtn.warn,#rotate .ph{animation:none}}
 </style>
 </head>
@@ -179,7 +201,7 @@ body.touch{--btn:58px;--s:7px}
   <div id="crt"></div>
   <div class="top">
     <div id="camLabel"><span><span class="rec">●</span> REC <span id="camName">CAM 1 — ห้องนั่งเล่น</span></span><small id="stamp">14/07/2540 23:59:00</small></div>
-    <div id="clock"><div id="clockTime">23:59</div><div id="clockHour">ก่อนเที่ยงคืน</div>
+    <div id="clock"><div id="clockTime">23:00</div><div id="clockHour">ห้าทุ่ม</div>
       <div id="meters">สติ<div class="meter"><i id="sanityBar" style="width:100%"></i></div>อินฟราเรด<div class="meter"><i id="irBar" style="width:100%"></i></div></div>
     </div>
   </div>
