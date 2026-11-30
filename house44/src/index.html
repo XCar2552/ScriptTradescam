@@ -97,6 +97,8 @@ button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
 #pauseBtn{position:absolute;left:max(18px,env(safe-area-inset-left));top:calc(max(14px,env(safe-area-inset-top)) + 40px);width:34px;height:34px;opacity:.6;display:none}
 body.touch #hint{top:calc(max(14px,env(safe-area-inset-top)) + 84px)}
 body.touch #pauseBtn{display:grid}
+#fsBtn{position:absolute;left:max(18px,env(safe-area-inset-left));top:calc(max(14px,env(safe-area-inset-top)) + 40px);width:34px;height:34px;opacity:.6}
+body.touch #fsBtn{left:calc(max(18px,env(safe-area-inset-left)) + 44px)}
 #mapWrap{position:absolute;right:max(18px,env(safe-area-inset-right));bottom:calc(20px + env(safe-area-inset-bottom));pointer-events:auto;background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px;padding:10px 10px 8px}
 #map{position:relative;width:calc(16 * var(--s));height:calc(19.5 * var(--s))}
 .mroom{position:absolute;border:1px solid rgba(236,230,214,.28);background:rgba(255,255,255,.04);border-radius:3px;display:grid;place-items:center;cursor:pointer;padding:0;font:500 11px var(--f-mono);color:rgba(236,230,214,.75);transition:background .15s}
@@ -190,6 +192,7 @@ body.touch #camLabel small{display:none}
   body.touch #toast{top:calc(max(8px,env(safe-area-inset-top)) + 26px);left:max(48px,calc(env(safe-area-inset-left) + 48px));transform:none;font-size:12px;padding:5px 12px;max-width:40vw}
   body.touch #subtitle{font-size:13px;bottom:calc(var(--btn) * 1.2 + 26px);max-width:48vw}
   body.touch #pauseBtn{top:calc(max(8px,env(safe-area-inset-top)) + 22px);left:max(12px,env(safe-area-inset-left));width:28px;height:28px}
+  body.touch #fsBtn{top:calc(max(8px,env(safe-area-inset-top)) + 22px);left:calc(max(12px,env(safe-area-inset-left)) + 36px);width:28px;height:28px}
 }
 @media (prefers-reduced-motion:reduce){#title,.cbtn.warn,#rotate .ph{animation:none}}
 </style>
@@ -206,6 +209,7 @@ body.touch #camLabel small{display:none}
     </div>
   </div>
   <button class="cbtn ia" id="pauseBtn" aria-label="พักเกม"><span class="ic"></span></button>
+  <button class="cbtn ia" id="fsBtn" aria-label="เต็มจอ" title="เต็มจอ"><span class="ic"></span></button>
   <div id="banner" class="ia hidden"></div>
   <div id="toast"></div>
   <div id="hint"></div>

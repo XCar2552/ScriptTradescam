@@ -10,6 +10,8 @@ export const ICON = {
   valve: svg('<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="1.6"/><path d="M12 4.5v15M4.5 12h15M6.7 6.7l10.6 10.6"/>'),
   light: svg('<path d="M8.5 3h7v3.5l-1.5 3V21h-4V9.5L8.5 6.5z"/><path d="M12 13v2.5"/>'),
   pause: svg('<path d="M9 5v14M15 5v14"/>'),
+  full: svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
+  exitfull: svg('<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>'),
   check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
 };
 

@@ -225,7 +225,7 @@ class Game {
     $('intro').innerHTML = STORY.intro.replace(/\n/g, '<br>');
     $('rules').innerHTML = STORY.rules.map(r => `<li>${r}</li>`).join('');
     const ic = (id, name) => { $(id).querySelector('.ic').innerHTML = ICON[name]; };
-    ic('bRadio', 'radio'); ic('bValve', 'valve'); ic('bLight', 'light'); ic('bIR', 'ir'); ic('bReport', 'report'); ic('bMon', 'down'); ic('pauseBtn', 'pause');
+    ic('bRadio', 'radio'); ic('bValve', 'valve'); ic('bLight', 'light'); ic('bIR', 'ir'); ic('bReport', 'report'); ic('bMon', 'down'); ic('pauseBtn', 'pause'); ic('fsBtn', 'full');
     $('types').innerHTML = TYPES.map(t => `<button class="type" data-type="${t.id}">${t.icon}<span><span class="n">${t.name}</span><span class="d">${t.sub}</span></span></button>`).join('');
     $('types').querySelectorAll('.type').forEach(b => b.addEventListener('click', () => this.submitReport(b.dataset.type)));
     $('reportCancel').onclick = () => this.closeReport();
@@ -235,6 +235,9 @@ class Game {
     $('restart').onclick = () => location.reload();
     $('rotateOk').onclick = () => document.body.classList.add('portrait-ok');
     $('pauseBtn').onclick = () => this.pause();
+    $('fsBtn').onclick = () => this.toggleFullscreen();
+    const fsSync = () => { const on = !!(document.fullscreenElement || document.webkitFullscreenElement); $('fsBtn').querySelector('.ic').innerHTML = on ? ICON.exitfull : ICON.full; setTimeout(() => this.resize(), 80); };
+    document.addEventListener('fullscreenchange', fsSync); document.addEventListener('webkitfullscreenchange', fsSync);
     $('hint').addEventListener('click', () => $('hint').classList.remove('show'));
     $('bIR').onclick = () => this.toggleIR();
     $('bReport').onclick = () => this.openReport();
@@ -309,7 +312,7 @@ class Game {
     $('menu').classList.add('hidden');
     $('hud').classList.remove('hidden');
     document.body.classList.add('playing');
-    if (this.isTouch) this.enterMobileMode();
+    this.enterMobileMode();   // full screen on every device (best effort; landscape lock on phones)
     this.phase = 'memorize'; this.memoT = MEMO_TIME;
     this.setMonitor(true, true);
     this.setCam('living', true);
@@ -322,9 +325,17 @@ class Game {
       const fs = el.requestFullscreen || el.webkitRequestFullscreen;
       const p = fs && fs.call(el, { navigationUI: 'hide' });
       const lock = () => { try { const o = screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape'); o && o.catch && o.catch(() => {}); } catch (e) { /* unsupported */ } };
-      if (p && p.then) p.then(lock).catch(() => {}); else lock();
+      if (!this.isTouch) { p && p.catch && p.catch(() => {}); }
+      else if (p && p.then) p.then(lock).catch(() => {}); else lock();
     } catch (e) { /* unsupported */ }
     this.requestWake();
+  }
+  toggleFullscreen() {
+    const on = document.fullscreenElement || document.webkitFullscreenElement;
+    try {
+      if (on) { const ex = document.exitFullscreen || document.webkitExitFullscreen; const p = ex && ex.call(document); p && p.catch && p.catch(() => {}); }
+      else this.enterMobileMode();
+    } catch (e) { /* unsupported */ }
   }
   requestWake() { try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => {}); } catch (e) { /* unsupported */ } }
 
