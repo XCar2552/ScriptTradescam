@@ -1,7 +1,7 @@
 // Entities — ผี 4 ตน ที่เคลื่อนผ่านกล้องวงจรปิดเข้าหาห้องเฝ้า (แต่ละตนรับมือคนละวิธี)
 import * as THREE from 'three';
 import { makeGrandma, makeBoy, makeEyes, makeMother, makeFather, makeFatherPeek } from './models.js';
-import { CAMS } from './world.js';
+import { CAMS, ATTIC_Y } from './world.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const V = (a) => new THREE.Vector3(a[0], a[1], a[2]);
@@ -52,7 +52,7 @@ export class Grandma {
       else { this.stepT -= dt; if (this.stepT <= 0) this.step(); }
     } else if (this.state === 'door') {
       this.doorT -= dt;
-      if (Math.random() < dt * 0.9) g.audio.knock(null, 2, 0.5);
+      if (Math.random() < dt * 0.9) { if (Math.random() < 0.5) g.audio.knock(null, 2, 0.5); else g.audio.rattle(null, 0.5); }
       if (!g.monitorUp && g.flashOn && g.lookingAtDoor()) {
         this.lit += dt;
         if (this.lit > 1.4) this.retreat(true);
@@ -60,8 +60,8 @@ export class Grandma {
       if (this.state === 'door' && this.doorT <= 0) { this.state = 'done'; g.kill('grandma'); }
     }
   }
-  nextDelay() { return Math.max(18, rnd(34, 48) - this.g.hourF * 5); }
-  interval() { return Math.max(4.5, 9 - this.g.hourF * 1.0); }
+  nextDelay() { return Math.max(18, rnd(34, 48) - this.g.diff * 5); }
+  interval() { return Math.max(4.5, 9 - this.g.diff * 1.0); }
   rise() {
     const g = this.g;
     this.state = 'roam'; this.hunts++;
@@ -77,14 +77,16 @@ export class Grandma {
     const next = G_NEXT[this.room];
     if (next === 'door') {
       this.place('door');
-      this.state = 'door'; this.doorT = Math.max(6, 9 - g.hourF * 0.5); this.lit = 0;
+      this.state = 'door'; this.doorT = Math.max(6, 9 - g.diff * 0.5); this.lit = 0;
       g.audio.knock(null, 3, 0.7);
       g.subtitle('ก๊อก... ก๊อก... <b>มีคนยืนอยู่หน้าประตูห้องเฝ้า</b> — วางจอแล้ว<b>ส่องไฟ</b>ใส่ประตู!', 4);
       g.hint('grandma_door', 'ยายมาถึงประตูแล้ว: <b>วางจอ</b> หันไปที่ประตู แล้ว<b>ค้างปุ่มไฟฉาย</b>ส่องท่านจนท่านถอยไป');
       return;
     }
+    const from = this.stand.position.clone();
     this.place(next);
     this.stepT = this.interval();
+    g.audio.shuffleSteps(from, this.stand.position.clone(), 7);
     g.audio.creak(this.stand.position.clone().setY(0.2), 0.35);
     g.audio.whisper(this.stand.position.clone().setY(1.3), 1.2, 0.25);
   }
@@ -136,15 +138,16 @@ export class Boy {
       if (this.timer <= 0) { this.model.visible = false; this.state = 'idle'; this.timer = this.nextDelay(); }
     }
   }
-  nextDelay() { return Math.max(30, rnd(52, 68) - (this.g.hourF - 2) * 8); }
+  nextDelay() { return Math.max(30, rnd(52, 68) - (this.g.diff - 2) * 8); }
   start() {
     const g = this.g;
-    let pool = this.spots.filter(s => s !== this.last && !(g.monitorUp && g.cam === s.room));
-    if (!pool.length) pool = this.spots;
+    const spots = this.spots.filter(s => !s.night || s.night <= g.night.n);
+    let pool = spots.filter(s => s !== this.last && !(g.monitorUp && g.cam === s.room));
+    if (!pool.length) pool = spots;
     this.spot = pool[Math.floor(Math.random() * pool.length)]; this.last = this.spot;
     this.eyes.position.copy(this.spot.eyes); this.eyes.rotation.y = this.spot.eyesDir;
     this.state = 'round';
-    this.roundTime = this.roundMax = Math.max(28, 45 - (g.hourF - 2) * 5);
+    this.roundTime = this.roundMax = Math.max(28, 45 - (g.diff - 2) * 5);
     this.giggleT = 1.5; this.rounds++;
     g.audio.musicBox(null);
     g.subtitle('🎵 กล่องดนตรีดังขึ้น... ต้น: <i>"พี่ครับ หาต้นให้เจอนะ"</i>', 3.5);
@@ -222,11 +225,11 @@ export class Mother {
       if (this.timer <= 0 && !this.appearing) this.end();
     }
   }
-  nextDelay() { return Math.max(30, rnd(46, 60) - (this.g.hourF - 3) * 10); }
+  nextDelay() { return Math.max(30, rnd(46, 60) - (this.g.diff - 3) * 10); }
   openTap() {
     const g = this.g;
     this.state = 'tap';
-    this.timer = Math.max(28, 38 - (g.hourF - 3) * 6);
+    this.timer = Math.max(28, 38 - (g.diff - 3) * 6);
     this.tap.stream.visible = true;
     this.water && this.water.set(0.6, 0.5);
     g.hint('mother', '<b>น้ำในห้องน้ำไหลเอง</b> (ไฟเตือนวาล์วกะพริบแดง) — <b>ค้างปุ่มวาล์วน้ำ</b>เพื่อปิด ก่อนที่ "เธอ" จะขึ้นมา<br><i>"ฉันไม่อยากให้ใครเห็นหน้าฉันตอนนี้"</i>');
@@ -285,14 +288,28 @@ export class Father {
     this.state = 'calm';
     this.stepT = 0; this.stepPos = new THREE.Vector3(-6, 3.4, 4);
     this.radioPos = game.world.refs.radio.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.15, 0));
+    this.crawler = makeFather(); this.crawler.visible = false; this.crawler.scale.setScalar(0.92); game.scene.add(this.crawler);
+    this.scrapeT = 0;
   }
   update(dt, t) {
     const g = this.g;
     if (!this.radio && g.audio.started) this.radio = g.audio.radio(this.radioPos);
-    const rate = 0.0085 + g.hourF * 0.0019;
+    const rate = 0.0085 + g.diff * 0.0019;
     if (this.state !== 'down' && g.phase === 'night') this.level = Math.max(0, this.level - rate * dt);
     this.radio && this.radio.setLevel(this.level);
     g.world.refs.radioDial.material.emissiveIntensity = 0.3 + this.level * 1.2;
+    // night 2: he hangs from the rafters on camera 8 and inches toward the hatch as the music fades
+    const inAttic = g.night.attic && (this.state === 'calm' || this.state === 'open') && g.phase !== 'menu';
+    this.crawler.visible = inAttic && this.level > 0.12;
+    if (this.crawler.visible) {
+      const k = 1 - this.level;
+      const z = -9.2 + Math.pow(k, 1.4) * 4.0;
+      this.crawler.position.set(Math.sin(t * 0.3) * 0.15, ATTIC_Y + 2.05, z);
+      this.crawler.rotation.set(0, Math.PI, Math.sin(t * 0.8) * 0.06);
+      this.crawler.userData.arms.forEach((a, i) => { a.rotation.x = 0.5 + Math.sin(t * 1.5 + i * 2) * 0.25 * k; });
+      this.scrapeT -= dt;
+      if (k > 0.35 && this.scrapeT <= 0) { this.scrapeT = 2.6 - k * 1.8; g.audio.scratch(this.crawler.position.clone().setY(ATTIC_Y + 1.6), 0.6, 0.18 + k * 0.2); g.audio.heavyStep(this.crawler.position.clone().setY(ATTIC_Y + 0.1), 0.2 + k * 0.3); }
+    }
     if (this.level < 0.38 && this.state !== 'down') {
       if (!this._hinted) { this._hinted = true; g.hint('father', 'เพลงวิทยุเริ่มซ่า... และมี<b>เสียงเดินบนฝ้า</b> — <b>ค้างปุ่มวิทยุ</b>ให้เพลงกลับมา<br><i>"ถ้าวิทยุเงียบ เขาจะลงมา"</i>'); }
       this.stepT -= dt;
@@ -330,6 +347,7 @@ export class Father {
   get blackout() { return this.state === 'down'; }
   retune() {
     const g = this.g;
+    if (g.powerOut) { g.toast('ไม่มีไฟฟ้า... วิทยุไม่ทำงาน', 'bad'); return; }
     this.level = 1;
     if (this.state !== 'calm') {
       this.state = 'calm'; this.hatch.target = 0; this.peek.visible = false;

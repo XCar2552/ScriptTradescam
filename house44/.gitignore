@@ -1,2 +1,4 @@
 node_modules/
-dist/artifact.html
+dist/web/artifact.html
+raw_assets/
+tools/preview/preview.bundle.js

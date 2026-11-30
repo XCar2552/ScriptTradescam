@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import * as TX from './textures.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { pbr, model, hasModel } from './assets.js';
 
 export const H = 3.0;      // wall height
 const T = 0.15;            // wall thickness
@@ -24,7 +25,9 @@ export const CAMS = [
   { id: 'bath', name: 'ห้องน้ำ', pos: [-1.45, 2.8, -2.25], look: [-5.0, 0.5, -5.6], fov: 80 },
   { id: 'master', name: 'ห้องนอนใหญ่', pos: [1.45, 2.8, -2.25], look: [5.2, 0.4, -9.2], fov: 80 },
   { id: 'yard', name: 'หน้าบ้าน', pos: [8.2, 3.4, 13.5], look: [2.0, 0.9, 5.0], fov: 66 },
+  { id: 'attic', name: 'ฝ้าเพดาน', pos: [0.4, 4.75, 1.5], look: [-0.3, 3.4, -8.5], fov: 82, night: 2 },
 ];
+export const ATTIC_Y = H + 0.23;
 
 export function roomAt(x, z) {
   for (const r of ROOMS) if (x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1) return r;
@@ -101,6 +104,7 @@ export class World {
     this.buildBath();
     this.buildMaster();
     this.buildOffice();
+    this.buildAttic();
     this.buildExterior();
     this.buildDetails();
     this.buildLights();
@@ -108,45 +112,48 @@ export class World {
   }
 
   makeMaterials() {
-    // every surface gets a normal map (+ roughness map) derived from its painted texture
-    const pbr = (map, opts, nStr = 2.5, rough = null) => {
-      const m = this.mat({ map, normalMap: TX.normalFrom(map, nStr), ...opts });
-      m.normalScale.set(1, 1);
-      if (rough) m.roughnessMap = TX.roughFrom(map, rough[0], rough[1]);
-      return m;
-    };
-    const floorTex = TX.woodFloor(); floorTex.repeat.set(1, 1);
-    const panelTex = TX.woodPanel();
-    const wp1 = TX.stainedWallpaper([86, 96, 80]), wp2 = TX.stainedWallpaper([96, 80, 78]), wp3 = TX.stainedWallpaper([70, 88, 104]);
-    const tileTex = TX.tiles([140, 150, 140], 64), tileWTex = TX.tiles([150, 170, 170], 48);
+    // photo-scanned PBR sets (Poly Haven, CC0). UVs are pre-scaled per surface, so repeat stays 1.
     this.M = {
-      floor: pbr(floorTex, { roughness: 1, color: 0xb09a88 }, 3.5, [0.55, 0.45]),
-      wall: pbr(wp1, { roughness: 1, color: 0xc8c0b0 }, 1.6, [0.85, 0.2]),
-      wallBed: pbr(wp2, { roughness: 1, color: 0xc0b8b0 }, 1.6, [0.85, 0.2]),
-      wallChild: pbr(wp3, { roughness: 1, color: 0xc0c0c0 }, 1.6, [0.85, 0.2]),
-      panel: pbr(panelTex, { roughness: 1, color: 0xa08070 }, 3, [0.5, 0.4]),
-      ceiling: pbr(TX.ceiling(), { roughness: 0.95, color: 0x908a80 }, 1.5),
-      tile: pbr(tileTex, { roughness: 1, color: 0xa0a8a0 }, 4, [0.25, 0.6]),
-      tileWall: pbr(tileWTex, { roughness: 1, color: 0x9aa8a8 }, 4, [0.2, 0.5]),
-      wood: pbr(panelTex, { roughness: 1, color: 0x8a6048 }, 3, [0.45, 0.4]),
-      woodDark: pbr(panelTex, { roughness: 1, color: 0x4a3025 }, 3, [0.4, 0.4]),
-      trim: this.mat({ color: 0x2a1a10, roughness: 0.5 }),
-      sofa: pbr(TX.fabric([88, 26, 22]), { roughness: 0.95 }, 2),
-      blanketBlue: pbr(TX.fabric([40, 62, 96]), { roughness: 0.95 }, 2),
-      blanket: pbr(TX.fabric([120, 100, 70]), { roughness: 0.95 }, 2),
+      floor: pbr('floor', { color: 0xb8aa98, normal: 0.8 }),
+      wall: pbr('wallpaper', { color: 0xb8b2a2, normal: 0.7 }),
+      wallBed: pbr('plaster', { color: 0xb8ad9c, normal: 0.7 }),
+      wallChild: pbr('peel', { color: 0xa9b4b8, normal: 0.6 }),
+      office: pbr('peel', { color: 0xb5ab98, normal: 0.6 }),
+      ext: pbr('ext_wall', { color: 0x9a948a, normal: 0.8 }),
+      panel: pbr('panel', { color: 0x9a7a62, normal: 0.7 }),
+      ceiling: pbr('ceiling', { color: 0x5e584e, normal: 0.6 }),
+      tile: pbr('tile_floor', { color: 0xb8bcb4, normal: 0.8 }),
+      lino: pbr('lino', { color: 0xa89a88, normal: 0.6 }),
+      tileWall: pbr('tile_wall', { color: 0xc0c8c6, normal: 0.8 }),
+      wood: pbr('panel', { color: 0x8a6a52, normal: 0.6 }),
+      woodDark: pbr('panel', { color: 0x4e3a2c, normal: 0.6 }),
+      beam: pbr('beam', { color: 0x8a7a68, normal: 0.8 }),
+      roof: pbr('roof', { color: 0x7a6c5c, normal: 0.8 }),
+      trim: this.mat({ color: 0x2a1a10, roughness: 0.6 }),
+      sofa: pbr('velvet', { color: 0x7a2a22 }),
+      blanketBlue: pbr('linen', { color: 0x5a7090 }),
+      blanket: pbr('linen', { color: 0xa89a80 }),
+      carpet: pbr('carpet', { color: 0x9a6a5a }),
       white: this.mat({ color: 0xc8c4b8, roughness: 0.6 }),
-      ceramic: this.mat({ color: 0xd8dcd6, roughness: 0.15, metalness: 0.05 }),
+      ceramic: this.mat({ color: 0xd8dcd6, roughness: 0.2, metalness: 0.05 }),
       metal: this.mat({ color: 0x777777, roughness: 0.35, metalness: 0.85 }),
       black: this.mat({ color: 0x050505, roughness: 0.6 }),
       glass: new THREE.MeshPhysicalMaterial({ color: 0x8899aa, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.12, depthWrite: false }),
-      jar: this.mat({ color: 0x4a2a14, roughness: 0.25, metalness: 0.15 }),
-      water: this.mat({ color: 0x0a1a1e, roughness: 0.02, metalness: 0.6 }),
-      mirror: this.mat({ color: 0x9aa4ae, roughness: 0.06, metalness: 1.0 }),
-      grass: this.mat({ color: 0x0c140c, roughness: 1 }),
+      jar: this.mat({ color: 0x3e2414, roughness: 0.28, metalness: 0.1 }),
+      water: this.mat({ color: 0x0a1a1e, roughness: 0.04, metalness: 0.5 }),
+      mirror: this.mat({ color: 0x9aa4ae, roughness: 0.08, metalness: 1.0 }),
+      grass: pbr('ground', { color: 0x6a7a5a, normal: 0.8 }),
     };
-    // mirror gets a fake environment so it reads as a mirror
-    const env = new THREE.CubeTextureLoader();
-    void env;
+  }
+
+  // place a scanned model (front = +z). Returns the wrapper group.
+  place(name, x, y, z, ry = 0, { scale = 1, collide = null, parent = this.scene, tint = null } = {}) {
+    const g = model(name, { scale, tint });
+    if (!g) return null;
+    g.position.set(x, y, z); g.rotation.y = ry;
+    parent.add(g);
+    if (collide) this.addCollider(x, z, collide[0], collide[1], ry);
+    return g;
   }
 
   buildShell() {
@@ -159,11 +166,11 @@ export class World {
     floor.position.set(-2, 0, -2); floor.receiveShadow = true; this.scene.add(floor);
     this.floor = floor;
     // tile overlays
-    for (const [x0, x1, z0, z1] of [[-10, -4, -2, 6], [-6, -1.2, -6, -2]]) {
+    for (const [x0, x1, z0, z1, mat] of [[-10, -4, -2, 6, M.lino], [-6, -1.2, -6, -2, M.tile]]) {
       const w = x1 - x0, d = z1 - z0;
       const g = new THREE.PlaneGeometry(w, d); g.rotateX(-Math.PI / 2);
       const u = g.attributes.uv; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) * w / 1.6, u.getY(i) * d / 1.6);
-      const m = new THREE.Mesh(g, M.tile); m.position.set((x0 + x1) / 2, 0.005, (z0 + z1) / 2); m.receiveShadow = true; this.scene.add(m);
+      const m = new THREE.Mesh(g, mat); m.position.set((x0 + x1) / 2, 0.005, (z0 + z1) / 2); m.receiveShadow = true; this.scene.add(m);
     }
     // ceiling
     const cg = new THREE.PlaneGeometry(16, 16); cg.rotateX(Math.PI / 2);
@@ -176,7 +183,8 @@ export class World {
   }
 
   // wall builder: axis 'x' runs along X at fixed z; axis 'z' runs along Z at fixed x
-  wall(axis, fixed, a, b, openings = [], mat = this.M.wall) {
+  wall(axis, fixed, a, b, openings = [], mat = this.M.wall, ext = null) {
+    const EXT = { px: 0, nx: 1, pz: 4, nz: 5 };
     openings.sort((p, q) => p.a - q.a);
     let cur = a;
     const piece = (s, e, y0, y1, collide) => {
@@ -184,6 +192,7 @@ export class World {
       let m;
       if (axis === 'x') m = this.box(len, h, T, mat, mid, y, fixed, { uvScale: 1.6, occlude: true });
       else m = this.box(T, h, len, mat, fixed, y, mid, { uvScale: 1.6, occlude: true });
+      if (ext) { const arr = [mat, mat, mat, mat, mat, mat]; arr[EXT[ext]] = this.M.ext; m.material = arr; }
       if (collide) {
         if (axis === 'x') this.addCollider(mid, fixed, len, T + 0.1);
         else this.addCollider(fixed, mid, T + 0.1, len);
@@ -281,9 +290,9 @@ export class World {
     const A = (a, b, top = 2.5) => ({ a, b, bottom: 0, top, kind: 'arch' });
     const M = this.M;
     // south exterior z=6
-    this.wall('x', 6, -10, 4, [D(-0.6, 0.6), W(2, 3.4), W(-8, -6.5)]);
+    this.wall('x', 6, -10, 4, [D(-0.6, 0.6), W(2, 3.4), W(-8, -6.5)], M.wall, 'pz');
     // z=-2 : kitchen north (ext) / living north / bath south / hall opening / master south
-    this.wall('x', -2, -10, -6, [W(-9.2, -7.8, 1.2, 2.2)]);
+    this.wall('x', -2, -10, -6, [W(-9.2, -7.8, 1.2, 2.2)], M.wall, 'nz');
     this.wall('x', -2, -6, -1.2, []);
     this.wall('x', -2, -1.2, 1.2, [A(-1.2, 1.2, 2.6)]);
     this.wall('x', -2, 1.2, 6, [], M.wallBed);
@@ -294,19 +303,19 @@ export class World {
     tw(-3.6, -5.9, 4.8, 0); tw(-3.6, -2.1, 4.8, Math.PI); tw(-5.9, -4, 3.8, Math.PI / 2);
     tw(-1.3, -2.8, 1.6, -Math.PI / 2); tw(-1.3, -5.3, 1.4, -Math.PI / 2);
     // north exterior
-    this.wall('x', -10, -6, -1.2, [W(-4.5, -3)], M.wallChild);
-    this.wall('x', -10, -1.2, 1.2, [W(-0.55, 0.55, 0.8, 2.3)]);
-    this.wall('x', -10, 1.2, 6, [W(3, 4.5)], M.wallBed);
+    this.wall('x', -10, -6, -1.2, [W(-4.5, -3)], M.wallChild, 'nz');
+    this.wall('x', -10, -1.2, 1.2, [W(-0.55, 0.55, 0.8, 2.3)], M.wallBed, 'nz');
+    this.wall('x', -10, 1.2, 6, [W(3, 4.5)], M.wallBed, 'nz');
     // along Z
-    this.wall('z', -10, -2, 6, [W(1, 2.5)]);
+    this.wall('z', -10, -2, 6, [W(1, 2.5)], M.wall, 'nx');
     this.wall('z', -4, -2, 6, [A(1, 2.6, 2.4)]);
-    this.wall('z', 4, -2, 6, [W(-0.2, 1.2), W(3.2, 4.6)]);
-    this.wall('z', -6, -10, -6, [W(-8.6, -7.4)], M.wallChild);
-    this.wall('z', -6, -6, -2, [W(-4.5, -3.5, 1.6, 2.3)]);
+    this.wall('z', 4, -2, 6, [W(-0.2, 1.2), W(3.2, 4.6)], M.wall, 'px');
+    this.wall('z', -6, -10, -6, [W(-8.6, -7.4)], M.wallChild, 'nx');
+    this.wall('z', -6, -6, -2, [W(-4.5, -3.5, 1.6, 2.3)], M.wallBed, 'nx');
     this.wall('z', -1.2, -10, -6, [D(-9, -8.1, { leaf: true, side: 1, name: 'ห้องต้น' })]);
     this.wall('z', -1.2, -6, -2, [D(-4.6, -3.7, { leaf: true, side: 1, name: 'ห้องน้ำ' })]);
-    this.wall('z', 1.2, -10, -2, [D(-5, -4.1, { leaf: true, side: -1, name: 'ห้องนอน' })]);
-    this.wall('z', 6, -10, -2, [W(-6.8, -5.4)], M.wallBed);
+    this.wall('z', 1.2, -10, -2, [D(-5, -4.1, { leaf: true, side: -1, name: 'ห้องนอน' })], M.wallBed);
+    this.wall('z', 6, -10, -2, [W(-6.8, -5.4)], M.wallBed, 'px');
     // east piece of living north wall beyond x=4 is covered by master south wall
     // office door (ประตูห้องเฝ้า) — solid lower half, dirty glass upper half
     const pivot = new THREE.Group(); pivot.position.set(-0.6, 0, 6.02); this.scene.add(pivot);
@@ -322,13 +331,69 @@ export class World {
     this.refs.officeDoor = pivot;
   }
 
+  // -------- ATTIC (ฝ้าเพดาน) — night 2 camera 8 --------
+  buildAttic() {
+    const M = this.M, s = this.scene, Y = ATTIC_Y;
+    const X0 = -6, X1 = 6, Z0 = -10, Z1 = 2, RIDGE = 2.3;
+    const floorPiece = (x0, x1, z0, z1) => {
+      const w = x1 - x0, d = z1 - z0;
+      const g = new THREE.PlaneGeometry(w, d); g.rotateX(-Math.PI / 2);
+      const u = g.attributes.uv; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) * w / 2, u.getY(i) * d / 2);
+      const m = new THREE.Mesh(g, M.roof); m.position.set((x0 + x1) / 2, Y, (z0 + z1) / 2); m.receiveShadow = true; s.add(m);
+    };
+    // floor with the hatch hole at (0, -5)
+    floorPiece(X0, -0.45, Z0, Z1); floorPiece(0.45, X1, Z0, Z1); floorPiece(-0.45, 0.45, Z0, -5.45); floorPiece(-0.45, 0.45, -4.55, Z1);
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), new THREE.MeshBasicMaterial({ color: 0xffb46a, transparent: true, opacity: 0 }));
+    glow.rotation.x = -Math.PI / 2; glow.position.set(0, Y - 0.05, -5); s.add(glow);
+    this.refs.hatchGlow = glow;
+    // gable roof
+    const halfW = (X1 - X0) / 2 + 0.3, slope = Math.hypot(halfW, RIDGE), ang = Math.atan2(RIDGE, halfW);
+    for (const sx of [-1, 1]) {
+      const g = new THREE.PlaneGeometry(slope, Z1 - Z0); g.rotateX(-Math.PI / 2); const u = g.attributes.uv; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) * slope / 2, u.getY(i) * (Z1 - Z0) / 2);
+      const m = new THREE.Mesh(g, this.mat({ map: M.roof.map, normalMap: M.roof.normalMap, color: 0x5a4c3e, roughness: 1, side: THREE.DoubleSide }));
+      m.rotation.z = -sx * ang;
+      m.position.set(sx * halfW / 2, Y + RIDGE / 2, (Z0 + Z1) / 2); m.receiveShadow = true; m.castShadow = true; s.add(m);
+      // rafters
+      for (let z = Z0 + 0.5; z < Z1; z += 1.0) {
+        const r = this.box(slope, 0.14, 0.07, M.beam, sx * halfW / 2, Y + RIDGE / 2 - 0.08, z, { round: false });
+        r.rotation.z = -sx * ang;
+      }
+    }
+    this.box(0.12, 0.18, Z1 - Z0, M.beam, 0, Y + RIDGE - 0.12, (Z0 + Z1) / 2, { round: false });           // ridge beam
+    for (let z = Z0 + 1; z < Z1; z += 3) this.box(halfW * 1.3, 0.1, 0.07, M.beam, 0, Y + 1.25, z, { round: false }); // collar ties
+    // gable ends with moonlit vent slits
+    for (const z of [Z0, Z1]) {
+      const sh = new THREE.Shape(); sh.moveTo(-halfW, 0); sh.lineTo(halfW, 0); sh.lineTo(0, RIDGE); sh.closePath();
+      const g = new THREE.ShapeGeometry(sh); const u = g.attributes.uv; const p = g.attributes.position; for (let i = 0; i < u.count; i++) u.setXY(i, p.getX(i) / 2, p.getY(i) / 2);
+      const m = new THREE.Mesh(g, this.mat({ map: M.roof.map, color: 0x4a3e32, roughness: 1, side: THREE.DoubleSide })); m.position.set(0, Y, z); s.add(m);
+      for (let i = 0; i < 5; i++) { const slit = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.025), new THREE.MeshBasicMaterial({ color: 0x5a7ab0 })); slit.position.set(0, Y + 0.9 + i * 0.12, z + (z === Z0 ? 0.01 : -0.01)); s.add(slit); }
+    }
+    // the father's hideout: stained mattress, boxes, a radio, and a pair of small school shoes by the hatch
+    this.box(0.9, 0.12, 1.9, M.blanket, -3.6, Y + 0.06, -7.6);
+    this.box(0.5, 0.1, 0.32, M.white, -3.6, Y + 0.16, -8.4);
+    this.place('cardboard_box_01', -4.4, Y, -2.5, 0.3);
+    this.place('cardboard_box_01', -4.2, Y + 0.34, -2.4, -0.2, { scale: 0.85 });
+    this.place('wooden_crate_01', 3.6, Y, -6.5, 0.6);
+    this.place('vintage_suitcase', 3.4, Y, -2.2, -0.4, { scale: 0.8 });
+    this.place('wicker_basket_01', -2.0, Y, -8.8, 0.3);
+    this.place('trashbag', 4.2, Y, -8.6, 0.8);
+    this.place('cassette_player', -3.0, Y + 0.11, -6.9, 0.6);
+    const shoeM = this.mat({ color: 0x0a0a0a, roughness: 0.35 });
+    for (const dx of [-0.07, 0.07]) { const sh = this.box(0.08, 0.06, 0.19, shoeM, 0.85 + dx, Y + 0.03, -4.7); sh.rotation.y = 0.3; }
+    this.refs.atticShoes = new THREE.Vector3(0.85, Y + 0.05, -4.7);
+    // tally marks scratched on a rafter... days counted up here
+    const tally = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.3), new THREE.MeshBasicMaterial({ map: TX.bloodText('IIII IIII IIII II', 512, 160, 'bold 80px monospace'), transparent: true, opacity: 0.85, depthWrite: false }));
+    tally.position.set(-0.3, Y + 1.15, Z0 + 0.02); s.add(tally);
+    this.hidingSpots.push({ id: 'attic', name: 'หลังกล่องบนฝ้า', room: 'attic', night: 2, pos: new THREE.Vector3(-4.3, Y + 0.3, -2.9), eyes: new THREE.Vector3(-4.05, Y + 0.45, -2.15), eyesDir: 0.3 });
+  }
+
   // -------- OFFICE (ห้องเฝ้า) — where the player sits --------
   buildOffice() {
     const M = this.M, s = this.scene;
     const W = (a, b, bottom = 0.9, top = 2.2) => ({ a, b, bottom, top, kind: 'window' });
-    this.wall('z', -2, 6, 9.5, [W(7.1, 8.5)]);
-    this.wall('z', 2, 6, 9.5, []);
-    this.wall('x', 9.5, -2, 2, []);
+    this.wall('z', -2, 6, 9.5, [W(7.1, 8.5)], M.office, 'nx');
+    this.wall('z', 2, 6, 9.5, [], M.office, 'px');
+    this.wall('x', 9.5, -2, 2, [], M.office, 'pz');
     const fl = new THREE.Mesh(new THREE.PlaneGeometry(4, 3.5), M.floor); fl.rotation.x = -Math.PI / 2; fl.position.set(0, 0.002, 7.75); fl.receiveShadow = true; s.add(fl);
     const ce = new THREE.Mesh(new THREE.PlaneGeometry(4, 3.5), M.ceiling); ce.rotation.x = Math.PI / 2; ce.position.set(0, H, 7.75); s.add(ce);
     this.box(4.6, 0.2, 4.2, M.black, 0, H + 0.12, 7.8, { round: false });
@@ -341,13 +406,14 @@ export class World {
     // CRT monitor
     const mon = new THREE.Group(); mon.position.set(0, 0.785, -0.1); desk.add(mon);
     const crtM = this.mat({ color: 0x2c2a26, roughness: 0.45 });
-    this.box(0.56, 0.46, 0.46, crtM, 0, 0.25, 0, { parent: mon });
-    this.box(0.4, 0.3, 0.2, crtM, 0, 0.22, -0.3, { parent: mon });
-    this.box(0.3, 0.03, 0.24, crtM, 0, 0.015, 0, { parent: mon });
+    const tvm = model('television_02', { scale: 1.3 });
+    if (tvm) { tvm.position.z = 0.07; mon.add(tvm); }
+    else { this.box(0.56, 0.46, 0.46, crtM, 0, 0.25, 0, { parent: mon }); }
     const scrC = document.createElement('canvas'); scrC.width = 256; scrC.height = 192;
     const scrTex = new THREE.CanvasTexture(scrC); scrTex.colorSpace = THREE.SRGBColorSpace;
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.33), new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: scrTex, emissiveIntensity: 1.1, roughness: 0.7, metalness: 0.0 }));
-    scr.position.set(0, 0.27, 0.232); mon.add(scr);
+    if (tvm) { scr.scale.set(0.86, 0.9, 1); scr.position.set(-0.005, 0.325, 0.232); } else scr.position.set(0, 0.27, 0.232);
+    mon.add(scr);
     this.refs.crt = { canvas: scrC, ctx: scrC.getContext('2d'), tex: scrTex, mesh: scr };
     // keyboard, mug, papers, walkie-talkie
     this.box(0.42, 0.025, 0.15, this.mat({ color: 0x3a3832, roughness: 0.6 }), 0, 0.8, 0.22, { parent: desk });
@@ -355,13 +421,13 @@ export class World {
     const paperM = this.mat({ map: TX.noteTexture(), roughness: 0.9 });
     for (const [x, z, r] of [[-0.45, 0.18, 0.2], [-0.38, 0.05, -0.3]]) { const p = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.29), paperM); p.rotation.x = -Math.PI / 2; p.rotation.z = r; p.position.set(x, 0.79, z); p.receiveShadow = true; desk.add(p); }
     this.box(0.06, 0.18, 0.04, this.mat({ color: 0x151515, roughness: 0.5 }), 0.65, 0.88, -0.1, { parent: desk });
-    // banker's lamp (green shade)
-    const lamp = new THREE.Group(); lamp.position.set(-0.6, 0.785, -0.18); desk.add(lamp);
-    const brass = this.mat({ color: 0x8a6a2a, metalness: 0.9, roughness: 0.35 });
-    this.cyl(0.08, 0.09, 0.03, brass, 0, 0.015, 0, 20, lamp);
-    this.cyl(0.012, 0.012, 0.32, brass, 0, 0.17, 0, 8, lamp);
-    const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.13, 0.1, 24, 1, true), this.mat({ color: 0x1a4a2a, roughness: 0.25, metalness: 0.2, side: THREE.DoubleSide }));
-    shade.position.set(0, 0.37, 0); lamp.add(shade);
+    // desk lamp
+    if (!this.place('desk_lamp_arm_01', -0.62, 0.785, -0.2, 0.5, { parent: desk })) {
+      const lamp = new THREE.Group(); lamp.position.set(-0.6, 0.785, -0.18); desk.add(lamp);
+      this.cyl(0.08, 0.09, 0.03, M.metal, 0, 0.015, 0, 20, lamp);
+    }
+    this.place('cardboard_box_01', -0.4, 0, 0.1, 0.3, { parent: desk });
+    this.place('wall_clock', -1.93, 2.2, 8.2, Math.PI / 2);
     // desk fan (พัดลมตั้งโต๊ะ)
     const fan = new THREE.Group(); fan.position.set(0.7, 0.785, -0.15); fan.rotation.y = -0.5; desk.add(fan);
     const fanM = this.mat({ color: 0x4a6a8a, roughness: 0.4 });
@@ -392,69 +458,52 @@ export class World {
   // -------- LIVING ROOM --------
   buildLiving() {
     const M = this.M, s = this.scene;
+    const P = (n, x, y, z, ry, o) => this.place(n, x, y, z, ry, o);
     // rug
-    const rug = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 3.6), this.mat({ map: TX.rug(), roughness: 1 }));
-    rug.rotation.x = -Math.PI / 2; rug.position.set(0.7, 0.012, 2.2); rug.receiveShadow = true; s.add(rug);
-    // sofa (back on -x, faces +x)
-    const sofa = new THREE.Group(); sofa.position.set(-0.6, 0, 2.2); s.add(sofa);
-    this.box(0.85, 0.42, 2.0, M.sofa, 0, 0.21, 0, { parent: sofa });
-    this.box(0.25, 0.95, 2.0, M.sofa, -0.32, 0.47, 0, { parent: sofa });
-    this.box(0.85, 0.6, 0.22, M.sofa, 0, 0.3, -1.0, { parent: sofa });
-    this.box(0.85, 0.6, 0.22, M.sofa, 0, 0.3, 1.0, { parent: sofa });
-    this.box(0.55, 0.12, 0.9, M.sofa, 0.08, 0.48, -0.48, { parent: sofa });
-    this.box(0.55, 0.12, 0.9, M.sofa, 0.08, 0.48, 0.48, { parent: sofa });
-    this.addCollider(-0.6, 2.2, 0.9, 2.2);
+    const rg = new THREE.PlaneGeometry(2.4, 3.4); { const u = rg.attributes.uv; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) * 1.6, u.getY(i) * 2.2); }
+    const rug = new THREE.Mesh(rg, M.carpet);
+    rug.rotation.x = -Math.PI / 2; rug.position.set(0.5, 0.012, 2.2); rug.receiveShadow = true; s.add(rug);
+    // wooden sofa (faces +x)
+    const sofa = P('painted_wooden_sofa', -0.85, 0, 2.2, Math.PI / 2, { collide: [2.45, 0.8], tint: 0xcfc4b0 }) || new THREE.Group();
     this.refs.sofa = sofa;
-    // coffee table
-    this.box(0.6, 0.05, 1.1, M.wood, 1.3, 0.45, 2.2, { collide: true });
-    for (const [dx, dz] of [[-0.25, -0.5], [0.25, -0.5], [-0.25, 0.5], [0.25, 0.5]]) this.box(0.05, 0.43, 0.05, M.woodDark, 1.3 + dx, 0.215, 2.2 + dz);
-    // TV cabinet + CRT
-    this.box(0.5, 0.6, 1.3, M.woodDark, 3.65, 0.3, 2.2, { collide: true });
-    const tv = new THREE.Group(); tv.position.set(3.62, 0.6, 2.2); s.add(tv);
-    this.box(0.55, 0.48, 0.62, this.mat({ color: 0x2a2620, roughness: 0.5 }), 0, 0.24, 0, { parent: tv });
-    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.34), this.mat({ color: 0x0b0d0c, roughness: 0.1, metalness: 0.3, emissive: 0x000000 }));
-    scr.position.set(-0.28, 0.25, 0); scr.rotation.y = -Math.PI / 2; tv.add(scr);
-    this.box(0.02, 0.25, 0.02, M.metal, 0, 0.6, -0.1, { parent: tv }).rotation.x = 0.4;
-    this.box(0.02, 0.25, 0.02, M.metal, 0, 0.6, 0.1, { parent: tv }).rotation.x = -0.4;
+    // tea table
+    P('chinese_tea_table', 1.2, 0, 2.2, 0, { collide: [0.84, 0.84] });
+    // TV on a nightstand by the east wall
+    P('painted_wooden_nightstand', 3.62, 0, 2.2, -Math.PI / 2, { collide: [0.5, 0.5] });
+    const tv = new THREE.Group(); tv.position.set(3.6, 0.62, 2.2); tv.rotation.y = -Math.PI / 2; s.add(tv);
+    const tvm = model('Television_01'); if (tvm) tv.add(tvm); else this.box(0.6, 0.46, 0.47, this.mat({ color: 0x2a2620 }), 0, 0.23, 0, { parent: tv });
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.26), this.mat({ color: 0x0b0d0c, roughness: 0.15, metalness: 0.2, emissive: 0x000000 }));
+    scr.position.set(-0.07, 0.225, 0.218); tv.add(scr);
+    scr.visible = false;
     this.refs.tvScreen = scr; this.refs.tv = tv;
     // rocking chair (ยายผิน)
-    const rc = this.rockingChair(); rc.position.set(-3.0, 0, 4.9); rc.rotation.y = Math.PI * 0.75; s.add(rc);
+    const rc = new THREE.Group(); rc.position.set(-3.0, 0, 4.9); rc.rotation.y = Math.PI * 0.75; s.add(rc);
+    const rocker = new THREE.Group(); rc.add(rocker);
+    const rcm = model('Rockingchair_01');
+    if (rcm) { rcm.position.y = -0.1; rocker.add(rcm); } else rocker.add(this.rockingChair());
+    rc.userData.rocker = rocker;
     this.refs.rockingChair = rc;
     this.addCollider(-3.0, 4.9, 0.8, 0.8);
-    // radio cabinet + radio
-    this.box(1.0, 0.8, 0.45, M.woodDark, -2.8, 0.4, -1.68, { collide: true });
-    const radio = new THREE.Group(); radio.position.set(-2.8, 0.8, -1.7); s.add(radio);
-    this.box(0.55, 0.32, 0.24, this.mat({ map: TX.woodPanel(), color: 0x6a3a20, roughness: 0.4 }), 0, 0.16, 0, { parent: radio });
-    const grill = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.2), this.mat({ color: 0x3a3020, roughness: 0.9 }));
-    grill.position.set(-0.13, 0.16, 0.121); radio.add(grill);
-    const dial = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.07), this.mat({ color: 0x302010, emissive: 0xffa040, emissiveIntensity: 1.2 }));
-    dial.position.set(0.12, 0.2, 0.121); radio.add(dial);
-    for (const dx of [0.06, 0.18]) { const k = this.cyl(0.025, 0.025, 0.03, M.metal, dx, 0.08, 0.13, 12, radio); k.rotation.x = Math.PI / 2; }
+    // radio cabinet + old radio-cassette
+    P('painted_wooden_cabinet', -2.5, 0, -1.6, 0, { collide: [1.2, 0.62] });
+    const radio = new THREE.Group(); radio.position.set(-2.45, 1.18, -1.62); s.add(radio);
+    const rm = model('cassette_player', { scale: 1.6 }); if (rm) { rm.position.y = 0.18; radio.add(rm); } else this.box(0.3, 0.32, 0.12, M.woodDark, 0, 0.16, 0, { parent: radio });
+    const dial = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 6), this.mat({ color: 0x100000, emissive: 0xff5020, emissiveIntensity: 1.2 }));
+    dial.position.set(0.07, 0.36, 0.07); radio.add(dial);
     this.refs.radio = radio; this.refs.radioDial = dial;
-    // radio chair
-    const chair = this.chair(M.wood); chair.position.set(-2.1, 0, -0.9); chair.rotation.y = Math.PI * 1.15; s.add(chair);
+    // plastic chair by the radio
+    const chair = P('plastic_monobloc_chair_01', -1.8, 0, -0.85, Math.PI * 1.15) || this.chair(M.wood);
+    if (!chair.parent) { chair.position.set(-1.8, 0, -0.85); s.add(chair); }
     this.refs.radioChair = chair;
-    this.addCollider(-2.1, -0.9, 0.5, 0.5);
-    // grandfather clock
-    const clock = new THREE.Group(); clock.position.set(2.6, 0, -1.72); s.add(clock);
-    this.box(0.58, 2.1, 0.4, M.woodDark, 0, 1.05, 0, { parent: clock });
-    this.box(0.66, 0.12, 0.46, M.trim, 0, 2.12, 0, { parent: clock });
-    const face = new THREE.Mesh(new THREE.CircleGeometry(0.22, 32), this.mat({ map: TX.clockFace(), roughness: 0.6 }));
-    face.position.set(0, 1.75, 0.205); clock.add(face);
-    const handMat = this.mat({ color: 0x111111 });
-    const hh = new THREE.Group(); hh.position.set(0, 1.75, 0.215); clock.add(hh);
-    const hm = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.12, 0.005), handMat); hm.position.y = 0.06; hh.add(hm);
-    const mh = new THREE.Group(); mh.position.set(0, 1.75, 0.22); clock.add(mh);
-    const mm = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.18, 0.005), handMat); mm.position.y = 0.09; mh.add(mm);
-    const pend = new THREE.Group(); pend.position.set(0, 1.45, 0.21); clock.add(pend);
-    const glassPane = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.95), M.glass); glassPane.position.set(0, 0.95, 0.205); clock.add(glassPane);
-    this.box(0.01, 0.75, 0.01, this.mat({ color: 0xa08040, metalness: 1, roughness: 0.3 }), 0, -0.37, 0, { parent: pend });
-    const bob = this.cyl(0.07, 0.07, 0.015, this.mat({ color: 0xb09040, metalness: 1, roughness: 0.25 }), 0, -0.75, 0, 20, pend); bob.rotation.x = Math.PI / 2;
+    this.addCollider(-1.8, -0.85, 0.6, 0.6);
+    // grandfather clock (hands kept as invisible pivots for the clock logic)
+    const clock = new THREE.Group(); clock.position.set(2.6, 0, -1.7); s.add(clock);
+    const cm = model('vintage_grandfather_clock_01'); if (cm) clock.add(cm); else this.box(0.58, 2.1, 0.4, M.woodDark, 0, 1.05, 0, { parent: clock });
+    const hh = new THREE.Group(), mh = new THREE.Group(), pend = new THREE.Group(); clock.add(hh, mh, pend);
     this.refs.clock = { group: clock, hourHand: hh, minHand: mh, pendulum: pend, reverse: false, pos: new THREE.Vector3(2.6, 1.6, -1.5) };
-    this.addCollider(2.6, -1.72, 0.6, 0.45);
-    // display cabinet (west wall)
-    this.box(0.4, 1.8, 1.2, M.woodDark, -3.75, 0.9, -0.6, { collide: true });
-    for (let i = 0; i < 4; i++) { const b = this.cyl(0.05, 0.06, 0.2, this.mat({ color: [0x667766, 0x775544, 0x9a9a8a, 0x445566][i], roughness: 0.3 }), -3.7, 1.0 + (i % 2) * 0.5, -0.9 + i * 0.2); b.castShadow = true; }
+    this.addCollider(2.6, -1.7, 0.65, 0.45);
+    // display cabinet along the west wall
+    P('vintage_cabinet_01', -3.6, 0, -0.75, Math.PI / 2, { collide: [2.0, 0.67] });
     // family photo (west wall, facing +x)
     const photoTex = { normal: TX.familyPhoto('normal'), faceless: TX.familyPhoto('faceless'), extra: TX.familyPhoto('extra') };
     const photo = this.framed(0.8, 0.6, photoTex.normal, M.trim); photo.position.set(-3.9, 1.75, 4.2); photo.rotation.y = Math.PI / 2; s.add(photo);
@@ -463,16 +512,15 @@ export class World {
     const paintTex = { normal: TX.painting('normal'), figure: TX.painting('figure') };
     const paint = this.framed(1.1, 0.78, paintTex.normal, this.mat({ color: 0x6a5020, metalness: 0.6, roughness: 0.4 })); paint.position.set(-2.3, 1.7, 5.9); paint.rotation.y = Math.PI; s.add(paint);
     this.refs.painting = { mesh: paint.userData.pic, tex: paintTex, pos: new THREE.Vector3(-2.3, 1.7, 5.9) };
-    // shoe rack
-    this.box(0.8, 0.4, 0.3, M.wood, 1.6, 0.2, 5.75, { collide: true });
-    // side table + lamp near sofa
-    this.box(0.4, 0.55, 0.4, M.woodDark, -0.6, 0.275, 0.7, { collide: true });
-    // plant pot
-    const pot = this.cyl(0.2, 0.15, 0.35, M.jar, 3.6, 0.175, 5.5);
-    const leaves = new THREE.Mesh(new THREE.SphereGeometry(0.35, 8, 6), this.mat({ color: 0x1a2a14, roughness: 0.9 })); leaves.position.set(3.6, 0.7, 5.5); leaves.scale.y = 1.4; leaves.castShadow = true; s.add(leaves);
-    this.refs.plant = [pot, leaves];
+    // clutter
+    P('wooden_crate_01', 1.6, 0, 5.62, Math.PI, { collide: [0.83, 0.41] });
+    P('side_table_01', -0.7, 0, 0.55, 0, { collide: [0.55, 0.45] });
+    P('trashbag', 3.55, 0, -1.4, 0.6);
+    P('wicker_basket_01', 1.0, 0.5, 2.0, 0.3);
+    const plant = P('potted_plant_01', 3.55, 0, 5.45, 0.4, { collide: [0.6, 0.6] });
+    this.refs.plant = plant ? [plant] : [];
     // hiding spot: behind sofa
-    this.hidingSpots.push({ id: 'sofa', name: 'หลังโซฟา', room: 'living', pos: new THREE.Vector3(-1.2, 0.35, 2.2), eyes: new THREE.Vector3(-1.08, 0.75, 2.4), eyesDir: Math.PI / 2 });
+    this.hidingSpots.push({ id: 'sofa', name: 'หลังโซฟา', room: 'living', pos: new THREE.Vector3(-1.4, 0.35, 2.2), eyes: new THREE.Vector3(-1.32, 0.8, 2.5), eyesDir: Math.PI / 2 });
   }
 
   rockingChair() {
@@ -554,14 +602,24 @@ export class World {
     // table + chairs
     this.box(1.4, 0.05, 0.8, M.wood, -7, 0.76, 2.5, { collide: true });
     for (const [dx, dz] of [[-0.6, -0.33], [0.6, -0.33], [-0.6, 0.33], [0.6, 0.33]]) this.box(0.05, 0.74, 0.05, M.woodDark, -7 + dx, 0.37, 2.5 + dz);
-    const c1 = this.chair(M.wood); c1.position.set(-7, 0, 1.75); s.add(c1);
+    const mk = (x, z, ry) => { const c = this.place('plastic_monobloc_chair_01', x, 0, z, ry); if (c) return c; const f = this.chair(M.wood); f.position.set(x, 0, z); f.rotation.y = ry; s.add(f); return f; };
+    const c1 = mk(-7, 1.7, 0);
     this.refs.kitchenChair1 = c1;
-    const c2 = this.chair(M.wood); c2.position.set(-7, 0, 3.25); c2.rotation.y = Math.PI; s.add(c2);
+    const c2 = mk(-7, 3.3, Math.PI);
     this.addCollider(-7, 1.75, 0.45, 0.45); const c2col = this.addCollider(-7, 3.25, 0.45, 0.45);
     this.refs.kitchenChair = { obj: c2, col: c2col };
     // plate + bowl on table
     this.cyl(0.12, 0.1, 0.02, M.ceramic, -7.3, 0.79, 2.4);
-    this.cyl(0.08, 0.05, 0.06, M.ceramic, -6.7, 0.81, 2.6);
+    this.place('jug_01', -6.75, 0.785, 2.55, 0.4);
+    // appliances & clutter from the 90s
+    this.place('vintage_microwave', -6.85, 0.91, -1.68, 0, { scale: 0.62 });
+    this.place('pot_enamel_01', -7.5, 0.91, -1.62, 0.3, { scale: 1.2 });
+    this.place('painted_wooden_cabinet_02', -9.62, 0, 1.2, Math.PI / 2, { scale: 0.85, collide: [0.85, 0.62] });
+    this.place('plastic_crate_01', -9.55, 0, 3.4, 0.2, { collide: [0.4, 0.4] });
+    this.place('plastic_crate_01', -9.55, 0.26, 3.4, -0.1);
+    this.place('wooden_bucket_01', -5.0, 0, -1.4, 0.5);
+    const wc = this.place('wall_clock', -9.91, 2.15, 2.8, Math.PI / 2);
+    void wc;
     // hiding spot
     this.hidingSpots.push({ id: 'sink', name: 'ตู้ใต้ซิงค์', room: 'kitchen', pos: new THREE.Vector3(-8.0, 0.4, -1.25), eyes: new THREE.Vector3(-7.95, 0.55, -1.29), eyesDir: 0 });
   }
@@ -569,11 +627,14 @@ export class World {
   // -------- HALLWAY --------
   buildHall() {
     const M = this.M, s = this.scene;
-    const runner = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 7.2), this.mat({ map: TX.fabric([70, 30, 24]), roughness: 1 }));
+    const rgeo = new THREE.PlaneGeometry(0.95, 7.2); { const u = rgeo.attributes.uv; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) * 0.7, u.getY(i) * 5); }
+    const runner = new THREE.Mesh(rgeo, pbr('carpet', { color: 0x7a4a3a }));
     runner.rotation.x = -Math.PI / 2; runner.position.set(0, 0.011, -6.1); runner.receiveShadow = true; s.add(runner);
     // phone table
-    this.box(0.4, 0.75, 0.4, M.woodDark, 0.85, 0.375, -2.7, { collide: true });
-    const phone = this.box(0.2, 0.08, 0.15, this.mat({ color: 0x101010, roughness: 0.3 }), 0.85, 0.79, -2.7);
+    if (!this.place('side_table_01', 0.78, 0, -2.7, -Math.PI / 2, { scale: 0.85, collide: [0.47, 0.4] })) this.box(0.4, 0.55, 0.4, M.woodDark, 0.85, 0.275, -2.7, { collide: true });
+    const phone = this.box(0.2, 0.08, 0.15, this.mat({ color: 0x151210, roughness: 0.3 }), 0.8, 0.51, -2.7);
+    this.place('wooden_broom', -1.0, 0, -9.75, 0.2);
+    this.place('cardboard_box_01', 0.75, 0, -9.55, 0.4);
     this.refs.phone = phone;
     // portraits
     const pt = TX.familyPhoto('normal');
@@ -596,34 +657,35 @@ export class World {
   // -------- CHILD ROOM --------
   buildChild() {
     const M = this.M, s = this.scene;
-    // bed
-    this.box(1.0, 0.3, 1.9, M.wood, -5.45, 0.15, -8.95, { collide: true });
-    this.box(0.95, 0.15, 1.85, M.blanketBlue, -5.45, 0.37, -8.95);
-    this.box(0.6, 0.1, 0.35, M.white, -5.45, 0.49, -9.6);
-    this.box(1.0, 0.7, 0.05, M.wood, -5.45, 0.35, -9.92);
+    // old iron bed + mattress
+    if (this.place('old_bed_frame', -5.45, 0, -8.95, Math.PI, { collide: [0.9, 2.0] })) {
+      this.box(0.82, 0.14, 1.86, M.blanketBlue, -5.45, 0.47, -8.95);
+      this.box(0.55, 0.1, 0.32, M.white, -5.45, 0.58, -9.6);
+    } else {
+      this.box(1.0, 0.3, 1.9, M.wood, -5.45, 0.15, -8.95, { collide: true });
+      this.box(0.95, 0.15, 1.85, M.blanketBlue, -5.45, 0.37, -8.95);
+    }
     // teddy bear
     const bearM = this.mat({ color: 0x6a4a2a, roughness: 1 });
-    const bear = new THREE.Group(); bear.position.set(-5.6, 0.5, -9.4); s.add(bear);
+    const bear = new THREE.Group(); bear.position.set(-5.6, 0.6, -9.35); s.add(bear);
     const b1 = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 10), bearM); b1.position.y = 0.08; bear.add(b1);
     const b2 = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 10), bearM); b2.position.y = 0.21; bear.add(b2);
     for (const dx of [-0.05, 0.05]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 6), bearM); e.position.set(dx, 0.27, 0); bear.add(e); }
     bear.traverse(o => o.castShadow = true);
     this.refs.bear = bear;
     // wardrobe
-    const wr = new THREE.Group(); wr.position.set(-3.2, 0, -6.4); s.add(wr);
-    this.box(1.0, 1.9, 0.55, M.woodDark, 0, 0.95, 0, { parent: wr });
-    const wdL = this.box(0.49, 1.8, 0.03, M.wood, -0.25, 0.95, -0.29, { parent: wr });
-    const wdR = this.box(0.49, 1.8, 0.03, M.wood, 0.25, 0.95, -0.29, { parent: wr });
-    wdR.rotation.y = 0.12; wdR.position.x = 0.27;
-    void wdL;
+    if (!this.place('painted_wooden_cabinet_02', -3.2, 0, -6.38, Math.PI, { scale: 0.8 })) {
+      const wr = new THREE.Group(); wr.position.set(-3.2, 0, -6.4); s.add(wr);
+      this.box(1.0, 1.9, 0.55, M.woodDark, 0, 0.95, 0, { parent: wr });
+    }
     this.addCollider(-3.2, -6.4, 1.05, 0.6);
     // school desk & chair
-    this.box(0.9, 0.04, 0.5, M.wood, -2.1, 0.7, -9.65, { collide: true });
-    for (const [dx, dz] of [[-0.4, -0.2], [0.4, -0.2], [-0.4, 0.2], [0.4, 0.2]]) this.box(0.04, 0.7, 0.04, M.metal, -2.1 + dx, 0.35, -9.65 + dz);
-    const ch = this.chair(M.wood); ch.position.set(-2.1, 0, -9.1); ch.rotation.y = Math.PI; ch.scale.setScalar(0.85); s.add(ch);
+    if (!this.place('SchoolDesk_01', -2.1, 0, -9.6, Math.PI, { collide: [0.71, 0.55] })) this.box(0.9, 0.04, 0.5, M.wood, -2.1, 0.7, -9.65, { collide: true });
+    this.place('SchoolChair_01', -2.1, 0, -9.0, Math.PI * 0.95, { scale: 0.9 });
     // school bag & books
     this.box(0.3, 0.35, 0.15, this.mat({ color: 0x1a2a4a, roughness: 0.9 }), -1.6, 0.18, -9.8);
-    this.box(0.22, 0.04, 0.3, this.mat({ color: 0xaa3322 }), -2.3, 0.74, -9.65);
+    this.box(0.22, 0.03, 0.3, this.mat({ color: 0xaa3322 }), -2.25, 0.895, -9.6);
+    this.place('vintage_suitcase', -4.6, 0, -9.75, 0, { scale: 0.7 });
     // toy box with toys
     this.box(0.6, 0.35, 0.4, this.mat({ color: 0x8a3a2a, roughness: 0.7 }), -4.7, 0.175, -6.35, { collide: true });
     const ball = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 12), this.mat({ color: 0xc8a020, roughness: 0.5 })); ball.position.set(-3.3, 0.1, -8.2); ball.castShadow = true; s.add(ball);
@@ -671,6 +733,7 @@ export class World {
     this.box(0.6, 0.03, 0.15, M.ceramic, -3.5, 1.2, -5.85);
     // towel
     const towel = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.7), this.mat({ color: 0x7a8a7a, roughness: 1, side: THREE.DoubleSide })); towel.position.set(-1.3, 1.3, -5.0); towel.rotation.y = -Math.PI / 2; s.add(towel);
+    this.place('wooden_bucket_01', -4.75, 0, -2.45, 0.4);
     this.hidingSpots.push({ id: 'jar', name: 'หลังโอ่งน้ำ', room: 'bath', pos: new THREE.Vector3(-5.75, 0.5, -2.25), eyes: new THREE.Vector3(-5.05, 0.7, -2.3), eyesDir: Math.PI / 2 });
   }
 
@@ -691,22 +754,28 @@ export class World {
     const net = new THREE.Mesh(new THREE.CylinderGeometry(1.36, 1.36, 1.4, 4, 1, true), netM); net.rotation.y = Math.PI / 4; net.scale.set(1.0, 1, 0.93); net.position.set(0, 1.4, 0); bed.add(net);
     this.addCollider(4.95, -8.0, 2.0, 1.85);
     this.refs.masterBed = { group: bed, pos: new THREE.Vector3(4.9, 0.7, -8.0) };
-    // wardrobe
-    this.box(1.2, 2.0, 0.6, M.woodDark, 2.2, 1.0, -9.65, { collide: true });
-    this.box(0.02, 1.9, 0.02, M.trim, 2.2, 1.0, -9.34);
-    // vanity + oval mirror on south wall
-    this.box(1.0, 0.75, 0.45, M.wood, 4.8, 0.375, -2.32, { collide: true });
-    const vm = new THREE.Mesh(new THREE.CircleGeometry(0.35, 32), M.mirror); vm.scale.y = 1.3; vm.position.set(4.8, 1.45, -2.1); vm.rotation.y = Math.PI; s.add(vm);
-    const vmf = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.03, 8, 32), M.woodDark); vmf.scale.y = 1.3; vmf.position.set(4.8, 1.45, -2.09); s.add(vmf);
+    // wardrobe / shelves / vanity
+    if (!this.place('wooden_bookshelf_worn', 2.25, 0, -9.62, 0, { collide: [1.37, 0.58] })) this.box(1.2, 2.0, 0.6, M.woodDark, 2.2, 1.0, -9.65, { collide: true });
+    for (let i = 0; i < 5; i++) this.box(0.22, 0.18, 0.28, this.mat({ color: [0x6a5a48, 0x4a4038, 0x8a7a62][i % 3], roughness: 0.9 }), 1.8 + i * 0.22, 0.48 + Math.floor(i / 3) * 0.4, -9.6);
+    if (!this.place('painted_wooden_cabinet', 4.8, 0, -2.35, Math.PI, { scale: 0.75, collide: [0.9, 0.47] })) this.box(1.0, 0.75, 0.45, M.wood, 4.8, 0.375, -2.32, { collide: true });
+    this.place('painted_wooden_nightstand', 5.6, 0, -6.6, -Math.PI / 2, { collide: [0.5, 0.5] });
+    this.place('vintage_suitcase', 2.3, 0, -4.2, Math.PI / 2, { scale: 0.75 });
+    const vm = new THREE.Mesh(new THREE.CircleGeometry(0.35, 32), M.mirror); vm.scale.y = 1.3; vm.position.set(4.8, 1.6, -2.1); vm.rotation.y = Math.PI; s.add(vm);
+    const vmf = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.03, 8, 32), M.woodDark); vmf.scale.y = 1.3; vmf.position.set(4.8, 1.6, -2.09); s.add(vmf);
     // betel nut set (เชี่ยนหมาก) on vanity
-    this.cyl(0.12, 0.1, 0.1, this.mat({ color: 0x8a6a2a, metalness: 0.7, roughness: 0.3 }), 4.6, 0.8, -2.35);
+    this.cyl(0.12, 0.1, 0.1, this.mat({ color: 0x8a6a2a, metalness: 0.7, roughness: 0.3 }), 4.6, 0.94, -2.35);
     // hiding spot: under bed
     this.hidingSpots.push({ id: 'bed', name: 'ใต้เตียงห้องนอนใหญ่', room: 'master', pos: new THREE.Vector3(3.85, 0.15, -8.0), eyes: new THREE.Vector3(3.9, 0.14, -7.7), eyesDir: -Math.PI / 2 });
   }
 
   buildExterior() {
     const M = this.M, s = this.scene;
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), M.grass); ground.rotation.x = -Math.PI / 2; ground.position.y = -0.02; ground.receiveShadow = true; s.add(ground);
+    const gg = new THREE.PlaneGeometry(200, 200); { const u = gg.attributes.uv; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) * 200 / 3, u.getY(i) * 200 / 3); }
+    const ground = new THREE.Mesh(gg, M.grass); ground.rotation.x = -Math.PI / 2; ground.position.y = -0.02; ground.receiveShadow = true; s.add(ground);
+    this.place('old_tyre', 3.2, 0.3, 8.9, 0.4);
+    this.place('wooden_crate_01', 4.4, 0, 6.6, 0.1);
+    this.place('plastic_crate_01', 3.4, 0, 6.5, -0.3);
+    this.place('plastic_monobloc_chair_01', 4.2, 0, 8.0, 2.4);
     // stone path to the office
     for (let i = 0; i < 6; i++) this.box(0.6, 0.06, 0.45, this.mat({ color: 0x5a5852, roughness: 0.95 }), 2.6 + i * 0.75, 0.01, 10 + Math.sin(i) * 0.3, { shadow: false });
     // sky dome
@@ -755,10 +824,11 @@ export class World {
       ['bath', -3.6, -4, 9, 0xcfe8ff, 'tube'],
       ['master', 3.6, -6, 11, 0xffa070, 'pendant'],
       ['office', 0.02, 7.87, 3.2, 0xffd8a0, 'lamp'],
+      ['attic', -0.4, -3.6, 5, 0xffa860, 'attic'],
     ];
     const glowTex = TX.soft('255,220,170');
     for (const [id, x, z, I, col, kind] of defs) {
-      const y = kind === 'tube' ? H - 0.12 : kind === 'lamp' ? 1.12 : H - 0.55;
+      const y = kind === 'tube' ? H - 0.12 : kind === 'lamp' ? 1.42 : kind === 'attic' ? ATTIC_Y + 1.6 : H - 0.55;
       const L = new THREE.PointLight(col, I, kind === 'lamp' ? 7 : 13, 1.7);
       L.position.set(x, y - 0.1, z);
       // one point light at a time casts shadows (the room on screen) — set up all of them
@@ -773,7 +843,7 @@ export class World {
         bulb = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), bulbMat); bulb.position.set(x, y, z);
       } else {
         bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), bulbMat); bulb.position.set(x, y, z);
-        this.box(0.01, 0.5, 0.01, this.M.black, x, H - 0.25, z, { shadow: false });
+        this.box(0.01, 0.5, 0.01, this.M.black, x, kind === 'attic' ? y + 0.3 : H - 0.25, z, { shadow: false });
         if (kind === 'pendant') {
           const shade = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.22, 20, 1, true), this.mat({ color: 0x5a4a30, side: THREE.DoubleSide, roughness: 0.8 }));
           shade.position.set(x, y + 0.08, z); s.add(shade);
@@ -794,8 +864,11 @@ export class World {
     const fm = this.mat({ color: 0x3a3028, roughness: 0.5, metalness: 0.3 });
     this.cyl(0.02, 0.02, 0.3, fm, 0, -0.15, 0, 8, fan);
     this.cyl(0.12, 0.09, 0.1, fm, 0, -0.33, 0, 20, fan);
-    const blades = new THREE.Group(); blades.position.y = -0.36; fan.add(blades);
-    for (let i = 0; i < 4; i++) { const b = this.box(0.62, 0.012, 0.13, M.wood, 0.38, 0, 0, { parent: blades }); const pv = new THREE.Group(); pv.rotation.y = i * Math.PI / 2; pv.add(b); b.rotation.x = 0.12; blades.add(pv); }
+    const blades = new THREE.Group(); fan.add(blades);
+    const fmodel = model('ceiling_fan');
+    if (fmodel) { fan.children.forEach(c => c.visible = false); blades.add(fmodel); }
+    else { blades.position.y = -0.36; for (let i = 0; i < 4; i++) { const b = this.box(0.62, 0.012, 0.13, M.wood, 0.38, 0, 0, { parent: blades }); const pv = new THREE.Group(); pv.rotation.y = i * Math.PI / 2; pv.add(b); b.rotation.x = 0.12; blades.add(pv); } }
+    blades.visible = true;
     this.refs.fan = { blades, speed: 2.2 };
     this.anim.push((dt) => { blades.rotation.y += dt * this.refs.fan.speed; });
     // cobwebs in ceiling corners
@@ -812,11 +885,15 @@ export class World {
     const lensM = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.05, metalness: 0.8 });
     const ledM = new THREE.MeshBasicMaterial({ color: 0xff2010 });
     for (const c of CAMS) {
-      if (c.id === 'yard') continue;
-      const g = new THREE.Group(); g.position.set(c.pos[0], H - 0.06, c.pos[2]); s.add(g);
-      this.box(0.14, 0.06, 0.14, domeM, 0, 0, 0, { parent: g, shadow: false });
-      const lens = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), lensM); lens.position.y = -0.04; g.add(lens);
-      const led = new THREE.Mesh(new THREE.SphereGeometry(0.008, 6, 4), ledM); led.position.set(0.05, -0.03, 0.05); g.add(led);
+      if (c.id === 'yard' || c.id === 'attic') continue;
+      const g = new THREE.Group(); g.position.set(c.pos[0], c.pos[1] - 0.02, c.pos[2]); s.add(g);
+      (this.camModels || (this.camModels = {}))[c.id] = g;
+      const cm = model('security_camera_01', { scale: 0.75 });
+      if (cm) { g.add(cm); g.lookAt(c.look[0], c.look[1], c.look[2]); g.rotation.z = 0; const led = new THREE.Mesh(new THREE.SphereGeometry(0.008, 6, 4), ledM); led.position.set(0.04, 0.03, 0.12); g.add(led); }
+      else {
+        this.box(0.14, 0.06, 0.14, domeM, 0, 0.12, 0, { parent: g, shadow: false });
+        const lens = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), lensM); lens.position.y = 0.08; g.add(lens);
+      }
     }
     // hanging calendar in kitchen, extra clutter
     const cal = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.42), this.mat({ map: TX.calendar(), roughness: 0.9 })); cal.position.set(-9.91, 1.7, 4.2); cal.rotation.y = Math.PI / 2; s.add(cal);

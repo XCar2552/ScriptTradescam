@@ -23,6 +23,7 @@ export const TYPES = [
   { id: 'device', name: 'แสง / อุปกรณ์', sub: 'ไฟ ทีวี นาฬิกา พัดลม', icon: svg('<path d="M9.5 18h5M10.5 21h3"/><path d="M12 3a6 6 0 0 0-3.8 10.6c.6.5.8 1.3.8 2.4h6c0-1.1.2-1.9.8-2.4A6 6 0 0 0 12 3z"/>') },
   { id: 'door', name: 'ประตู / หน้าต่าง', sub: 'เปิด ปิด หรือเกินมา', icon: svg('<path d="M6 21V3.5h11V21"/><path d="M4 21h16"/><circle cx="14" cy="12.5" r="0.9"/>') },
   { id: 'entity', name: 'ผี / สิ่งมีชีวิต', sub: 'ร่าง เงา ใบหน้า ดวงตา', icon: svg('<path d="M6 20.5V10a6 6 0 0 1 12 0v10.5l-2-1.6-2 1.6-2-1.6-2 1.6-2-1.6z"/><circle cx="10" cy="10.5" r="0.9"/><circle cx="14" cy="10.5" r="0.9"/>') },
+  { id: 'frozen', n2: true, name: 'ภาพค้าง / กล้องขัดข้อง', sub: 'เวลาไม่เดิน ภาพไม่ขยับ', icon: svg('<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M10 9v4M14 9v4"/><path d="M8 20.5h8"/>') },
 ];
 
 // floor plan in world metres (x: -10..6, z: -10..9.5)
@@ -35,13 +36,14 @@ export const MAP_ROOMS = [
   { id: 'master', n: 6, x0: 1.2, x1: 6, z0: -10, z1: -2 },
   { id: 'yard', n: 7, x0: 2.6, x1: 6, z0: 6.6, z1: 9.5 },
   { id: 'office', n: 0, x0: -2, x1: 2, z0: 6, z1: 9.5 },
+  { id: 'attic', n: 8, x0: -10, x1: -6.6, z0: -10, z1: -6.6 },
 ];
 
 export function buildMap(el, onPick) {
   el.innerHTML = '';
   for (const r of MAP_ROOMS) {
     const b = document.createElement(r.id === 'office' ? 'div' : 'button');
-    b.className = 'mroom' + (r.id === 'office' ? ' office' : '') + (r.id === 'yard' ? ' yard' : '');
+    b.className = 'mroom' + (r.id === 'office' ? ' office' : '') + (r.id === 'yard' ? ' yard' : '') + (r.id === 'attic' ? ' attic' : '');
     b.style.left = `calc(${r.x0 + 10} * var(--s))`;
     b.style.top = `calc(${r.z0 + 10} * var(--s))`;
     b.style.width = `calc(${r.x1 - r.x0} * var(--s))`;

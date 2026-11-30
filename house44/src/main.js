@@ -7,12 +7,14 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { TexturePass } from 'three/examples/jsm/postprocessing/TexturePass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { World, CAMS } from './world.js';
+import { World, CAMS, ATTIC_Y } from './world.js';
+import { loadAssets } from './assets.js';
 import { AudioEngine } from './audio.js';
 import { AnomalyManager } from './anomalies.js';
 import { Grandma, Boy, Mother, Father, scareModel } from './entities.js';
-import { STORY, DEATHS } from './story.js';
+import { STORY, DEATHS, NIGHT2 } from './story.js';
 import { ICON, TYPES, buildMap } from './ui.js';
 
 const HOUR_LEN = 120;     // 1 ชั่วโมงในเกม = 2 นาทีจริง (00:00 → 05:00 = 10 นาที)
@@ -22,6 +24,12 @@ const REPORT_TIME = 2.2;
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const DEBUG = new URLSearchParams(location.search).has('debug');
+// difficulty and features per night
+const NIGHTS = {
+  1: { n: 1, start: { grandma: 1, boy: 2, mother: 3 }, bonus: 0, power: false, freeze: false, rain: false, attic: false },
+  2: { n: 2, start: { grandma: 0.45, boy: 1.15, mother: 2 }, bonus: 1.2, power: true, freeze: true, rain: true, attic: true },
+};
+const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* storage blocked */ } } };
 
 const FinalShader = {
   uniforms: {
@@ -71,7 +79,7 @@ const FinalShader = {
       col *= 1.0 - smoothstep(0.32, 0.92, d) * (0.55 + 0.25*uCCTV + 0.3*uVig);
       // grain / static
       float n = hash(vUv*uRes + fract(uTime*7.13)*100.0);
-      col += (n - 0.5) * (uGrain + uCCTV*0.035 + uIR*0.05 + uBlue*0.04);
+      col += (n - 0.5) * (uGrain + uCCTV*0.018 + uIR*0.04 + uBlue*0.04) * (0.4 + 0.6*smoothstep(0.0, 0.25, l));
       col = mix(col, vec3(n*0.85), clamp(uSwitch, 0.0, 1.0));
       col = mix(col, vec3(n*0.12 + 0.01), uSignal);
       gl_FragColor = vec4(col, 1.0);
@@ -94,6 +102,10 @@ class Game {
     this.isTouch = (() => { try { return matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } })();
     if (this.isTouch) document.body.classList.add('touch');
     this.quality = 'auto';
+    this.night = NIGHTS[1]; this.nightSel = 1;
+    this.power = 100; this.powerOut = false;
+    this.frozen = {}; this.freezeT = 60; this.boltT = 25; this.flash = 0;
+    this.aoWanted = !this.isTouch;
 
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
     this.maxPR = Math.min(window.devicePixelRatio || 1, 2);
@@ -114,7 +126,14 @@ class Game {
     const pm = new THREE.PMREMGenerator(r);
     scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environmentIntensity = 0.16;
+    this.init();
+  }
 
+  async init() {
+    const scene = this.scene, r = this.renderer;
+    const st = $('start'); st.disabled = true;
+    await loadAssets(r, (p) => { st.textContent = `กำลังโหลดบ้าน... ${Math.round(p * 100)}%`; });
+    st.disabled = false; st.textContent = 'เริ่มเฝ้ากล้อง';
     this.world = new World(scene);
     this.audio = new AudioEngine();
 
@@ -148,14 +167,19 @@ class Game {
     this.clock = new THREE.Clock();
     addEventListener('resize', () => this.resize());
     this.resize();
+    this.buildRain();
+    this.collectLights();
+    this.ready = true;
     this.loop();
     if (DEBUG) window.__g = this;
   }
 
   // ================================================================ setup
   setupPost() {
-    const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 });
+    const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: this.isTouch ? 2 : 4 });
     const c = this.composer = new EffectComposer(this.renderer, rt);
+    this.texPass = new TexturePass(null); this.texPass.enabled = false;
+    c.addPass(this.texPass);
     this.renderPass = new RenderPass(this.scene, this.cams.living);
     c.addPass(this.renderPass);
     this.ao = new GTAOPass(this.scene, this.cams.living, innerWidth, innerHeight);
@@ -163,6 +187,9 @@ class Game {
     this.ao.blendIntensity = 0.85;
     this.ao.updateGtaoMaterial({ radius: 0.45, distanceExponent: 1.4, thickness: 1.2, scale: 1.1, samples: 12 });
     c.addPass(this.ao);
+    // AO at half resolution (blended up) — most of its cost, little visible difference on CCTV
+    const aoSet = this.ao.setSize.bind(this.ao);
+    this.ao.setSize = (w, h) => aoSet(Math.max(2, Math.round(w * 0.5)), Math.max(2, Math.round(h * 0.5)));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.55, 0.55, 0.88);
     c.addPass(this.bloom);
     c.addPass(new OutputPass());
@@ -172,9 +199,9 @@ class Game {
 
   setQuality(q) {
     this.quality = q;
-    if (q === 'ultra') { this.pr = this.maxPR; this.ao.enabled = true; this.bloom.enabled = true; }
-    if (q === 'smooth') { this.pr = Math.min(this.maxPR, 0.9); this.ao.enabled = false; }
-    if (q === 'auto') { this.pr = Math.min(this.maxPR, 1.5); this.ao.enabled = true; }
+    if (q === 'ultra') { this.pr = this.maxPR; this.aoWanted = true; this.bloom.enabled = true; }
+    if (q === 'smooth') { this.pr = Math.min(this.maxPR, 0.9); this.aoWanted = false; }
+    if (q === 'auto') { this.pr = Math.min(this.maxPR, 1.5); this.aoWanted = !this.isTouch; }
     this.setPR(this.pr);
   }
 
@@ -194,11 +221,11 @@ class Game {
     const fps = P.n / P.t; P.t = 0; P.n = 0;
     if (P.cool > 0) return;
     if (fps < 45) {
-      if (this.ao.enabled) { this.ao.enabled = false; P.cool = 3; }
+      if (this.aoWanted) { this.aoWanted = false; P.cool = 3; }
       else if (this.pr > this.minPR + 0.01) { this.setPR(Math.max(this.minPR, this.pr - 0.15)); P.cool = 2.5; }
     } else if (fps > 58) {
       if (this.pr < Math.min(this.maxPR, 1.5) - 0.01) { this.setPR(Math.min(this.maxPR, this.pr + 0.1)); P.cool = 5; }
-      else if (!this.ao.enabled && fps > 70) { this.ao.enabled = true; P.cool = 8; }
+      else if (!this.aoWanted && fps > 70) { this.aoWanted = true; P.cool = 8; }
     }
   }
 
@@ -215,7 +242,6 @@ class Game {
     this.final.uniforms.uAspect.value = a;
     this.renderer.setSize(innerWidth, innerHeight);
     this.composer.setSize(innerWidth, innerHeight);
-    this.ao.setSize(innerWidth * this.pr, innerHeight * this.pr);
     this.final.uniforms.uRes.value.set(innerWidth * this.pr, innerHeight * this.pr);
   }
 
@@ -226,11 +252,13 @@ class Game {
     $('rules').innerHTML = STORY.rules.map(r => `<li>${r}</li>`).join('');
     const ic = (id, name) => { $(id).querySelector('.ic').innerHTML = ICON[name]; };
     ic('bRadio', 'radio'); ic('bValve', 'valve'); ic('bLight', 'light'); ic('bIR', 'ir'); ic('bReport', 'report'); ic('bMon', 'down'); ic('pauseBtn', 'pause'); ic('fsBtn', 'full');
-    $('types').innerHTML = TYPES.map(t => `<button class="type" data-type="${t.id}">${t.icon}<span><span class="n">${t.name}</span><span class="d">${t.sub}</span></span></button>`).join('');
+    $('types').innerHTML = TYPES.map(t => `<button class="type${t.n2 ? ' n2' : ''}" data-type="${t.id}">${t.icon}<span><span class="n">${t.name}</span><span class="d">${t.sub}</span></span></button>`).join('');
     $('types').querySelectorAll('.type').forEach(b => b.addEventListener('click', () => this.submitReport(b.dataset.type)));
     $('reportCancel').onclick = () => this.closeReport();
     buildMap($('map'), (id) => this.setCam(id));
-    $('start').onclick = () => this.start();
+    $('start').onclick = () => this.start(this.nightSel);
+    if (store.get('h44_night1') === 'won') document.body.classList.add('n2-unlocked');
+    document.querySelectorAll('.nsel button').forEach(b => b.onclick = () => this.selectNight(+b.dataset.night));
     $('resume').onclick = () => this.resume();
     $('restart').onclick = () => location.reload();
     $('rotateOk').onclick = () => document.body.classList.add('portrait-ok');
@@ -265,12 +293,12 @@ class Game {
       if (e.code === 'Escape') { if (!$('report').classList.contains('hidden')) this.closeReport(); else if (this.paused) this.resume(); else this.pause(); return; }
       if (this.paused || (this.phase !== 'night' && this.phase !== 'memorize')) return;
       if (keyHold[e.code]) this.holding[keyHold[e.code]] = true;
-      if (/^Digit[1-7]$/.test(e.code)) this.setCam(CAMS[+e.code.slice(5) - 1].id);
+      if (/^Digit[1-8]$/.test(e.code)) this.setCam(CAMS[+e.code.slice(5) - 1].id);
       if (e.code === 'Space') { e.preventDefault(); this.toggleMonitor(); }
       if (e.code === 'KeyQ') this.openReport();
       if (e.code === 'KeyI' || e.code === 'KeyN') this.toggleIR();
       if (e.code === 'ArrowRight' || e.code === 'ArrowLeft') {
-        if (this.monitorUp) { const i = CAMS.findIndex(c => c.id === this.cam); this.setCam(CAMS[(i + (e.code === 'ArrowRight' ? 1 : CAMS.length - 1)) % CAMS.length].id); }
+        if (this.monitorUp) { const list = CAMS.filter(c => !c.night || c.night <= this.night.n); const i = list.findIndex(c => c.id === this.cam); this.setCam(list[(i + (e.code === 'ArrowRight' ? 1 : list.length - 1)) % list.length].id); }
       }
       if (!$('report').classList.contains('hidden')) {
         const n = +e.key; if (n >= 1 && n <= TYPES.length) this.submitReport(TYPES[n - 1].id);
@@ -306,9 +334,31 @@ class Game {
 
   haptic(p) { try { this.isTouch && navigator.vibrate && navigator.vibrate(p); } catch (e) { /* unsupported */ } }
 
+  selectNight(n) {
+    this.nightSel = n;
+    document.querySelectorAll('.nsel button').forEach(b => b.classList.toggle('on', +b.dataset.night === n));
+    const S = n === 2 ? NIGHT2 : STORY;
+    $('chapter').textContent = S.chapter;
+    $('intro').innerHTML = S.intro.replace(/\n/g, '<br>');
+    $('rules').innerHTML = S.rules.map(r => `<li>${r}</li>`).join('');
+    $('start').textContent = n === 2 ? 'เริ่มคืนที่ 2' : 'เริ่มเฝ้ากล้อง';
+  }
+
+  get diff() { return this.hourF + this.night.bonus; }
+
   // ================================================================ flow
-  start() {
+  start(n = 1) {
+    if (!this.ready) return;
+    this.night = NIGHTS[n] || NIGHTS[1];
+    document.body.classList.toggle('night2', this.night.n === 2);
     this.audio.start();
+    if (this.night.rain) {
+      this.audio.startRain();
+      this.world.moon.intensity = 0.55; this.world.hemi.intensity = 0.5;
+      this.scene.fog.color.set(0x040508); this.scene.fog.density = 0.045;
+      this.rainFx.visible = true;
+      this.world.lights.attic.base = 5;
+    }
     $('menu').classList.add('hidden');
     $('hud').classList.remove('hidden');
     document.body.classList.add('playing');
@@ -367,11 +417,14 @@ class Game {
 
   // ================================================================ camera / monitor
   get activeCam() { return this.monitorUp ? this.cams[this.cam] : this.officeCam; }
-  get signalLost() { return this.father.blackout; }
-  viewing(room) { return this.phase === 'night' && this.monitorUp && !this.signalLost && this.cam === room && !this.paused; }
+  get signalLost() { return this.father.blackout || this.powerOut; }
+  get frozenView() { return this.monitorUp && !!this.frozen[this.cam]; }
+  viewing(room) { return this.phase === 'night' && this.monitorUp && !this.signalLost && this.cam === room && !this.paused && !this.frozen[room]; }
   lookingAtDoor() { return Math.abs(this.office.yaw - 0.15) < 0.4 && this.office.pitch > -0.35; }
 
   setCam(id, silent) {
+    if (id === 'attic' && !this.night.attic) return;
+    this._lpDirty = true; this._shDirty = true;
     if (!this.monitorUp && !silent) this.setMonitor(true);
     if (this.cam === id && !silent) return;
     if (!$('report').classList.contains('hidden')) this.closeReport();
@@ -425,7 +478,16 @@ class Game {
     $('reporting').classList.add('hidden'); $('bReport').classList.remove('busy');
     this.stats.reports++;
     let ok = false, label = '';
-    if (R.type === 'entity') {
+    if (R.type === 'frozen' && this.frozen[R.room]) {
+      this.frozen[R.room].rt.dispose(); delete this.frozen[R.room];
+      ok = true; label = 'รีบูตกล้องแล้ว — ภาพกลับมาสด';
+    } else if (this.frozen[R.room]) {
+      // the feed is stale: whatever you report is from the old picture
+      this.stats.wrong++; this.audio.wrong(); this.addSanity(-6);
+      this.toast('✕ ไม่ตรงกับภาพจริง... กล้องตัวนี้อาจมีปัญหา (สติ −6)', 'bad');
+      return;
+    }
+    if (!ok && R.type === 'entity') {
       if (this.grandma.onReport(R.room)) { ok = true; label = 'ยายผิน'; }
       else if (this.boy.onReport(R.room)) { ok = true; label = 'ต้น'; }
     }
@@ -515,7 +577,8 @@ class Game {
     setTimeout(() => {
       $('endTitle').innerHTML = 'คุณรอดถึงเช้า';
       $('endLine').innerHTML = '';
-      $('endBody').innerHTML = STORY.ending + this.statsHTML();
+      $('endBody').innerHTML = (this.night.n === 2 ? NIGHT2.ending : STORY.ending) + this.statsHTML() + (this.night.n === 1 ? '<p class="dim" style="margin-top:14px">ปลดล็อก <b>คืนที่ 2 — ฝ้าเพดาน</b> แล้ว (เลือกได้ที่เมนู)</p>' : '');
+      if (this.night.n === 1) store.set('h44_night1', 'won');
       $('end').classList.remove('hidden'); $('end').classList.add('win');
       $('hud').classList.add('hidden');
     }, 4500);
@@ -546,11 +609,13 @@ class Game {
       if (this.hour >= END_HOUR) { this.win(); return; }
       this.audio.bell(this.world.refs.clock.pos, this.hour);
       this.toast(`🕰️ <b>ตี ${this.hour}</b>`);
-      if (this.hour === 1) this.grandma.activate();
-      if (this.hour === 2) this.boy.activate();
-      if (this.hour === 3) { this.mother.activate(); this.subtitle('ตีสาม... เวลาที่ประตูระหว่างโลกเปิดกว้างที่สุด', 4); }
+      if (this.hour === 3) this.subtitle('ตีสาม... เวลาที่ประตูระหว่างโลกเปิดกว้างที่สุด', 4);
       if (this.hour === 4) this.subtitle('อีกชั่วโมงเดียว... ทุกอย่างในบ้านเริ่มกระสับกระส่าย', 4);
     }
+    const S = this.night.start;
+    if (this.hourF >= S.grandma) this.grandma.activate();
+    if (this.hourF >= S.boy) this.boy.activate();
+    if (this.hourF >= S.mother) this.mother.activate();
     const ck = this.world.refs.clock;
     if (ck.reverse) { ck.minHand.rotation.z += dt * 3; ck.hourHand.rotation.z += dt * 0.25; }
     else { const mins = this.hourF * 60; ck.minHand.rotation.z = -(mins % 60) / 60 * Math.PI * 2; ck.hourHand.rotation.z = -((this.hourF % 12) / 12) * Math.PI * 2; }
@@ -605,6 +670,9 @@ class Game {
       c.rotateX(Math.sin(t * 0.17 + u.sway * 2) * 0.003);
     }
     if (this.monitorUp && this.phase !== 'menu') this.lastSeen[this.cam] = this.time;
+    // hide the housing of the camera we are looking through
+    const cmods = this.world.camModels || {};
+    for (const id in cmods) cmods[id].visible = !(this.monitorUp && id === this.cam) && !(this.phase === 'menu' && id === 'living');
     // IR battery
     if (this.ir && this.monitorUp) { this.irBattery -= dt * (100 / 80); if (this.irBattery <= 0) { this.irBattery = 0; this.ir = false; $('bIR').classList.remove('on'); this.toast('อินฟราเรดแบตหมด', 'bad'); } }
     else this.irBattery = Math.min(100, this.irBattery + dt * (100 / 110));
@@ -614,7 +682,12 @@ class Game {
     this.irLight.intensity = this.ir && this.monitorUp ? 7 : 0;
     // exactly one point light casts shadows: the room on screen (keeps shader count stable)
     const room = this.monitorUp ? (this.cam === 'yard' ? 'living' : this.cam) : 'office';
-    for (const id in this.world.lights) this.world.lights[id].light.castShadow = id === room;
+    if (room !== this._shadowRoom) { this._shadowRoom = room; for (const id in this.world.lights) this.world.lights[id].light.castShadow = id === room; this._lpDirty = true; this._shDirty = true; }
+    this.updateLightPool(dt, this.world.lights[room].light);
+    // shadows are re-rendered ~12x/s (static cameras), immediately after a view change
+    this._shT = (this._shT || 0) - dt;
+    if (this._shT <= 0 || this._shDirty) { this.renderer.shadowMap.needsUpdate = true; this._shT = this.flashOn ? 0.04 : 0.085; this._shDirty = false; }
+    if (this.phase === 'night') this.updateNightSystems(dt, t);
     // CRT on the desk (seen from the office)
     this._crtT = (this._crtT || 0) - dt;
     if (!this.monitorUp && this._crtT <= 0) {
@@ -636,6 +709,106 @@ class Game {
     P.ledWarn.material.emissiveIntensity = this.mother.running ? (Math.floor(t * 3) % 2 ? 2.5 : 0) : 0;
   }
 
+  buildRain() {
+    const N = 3500, pos = new Float32Array(N * 6), seed = new Float32Array(N);
+    const inside = (x, z) => (x > -10.3 && x < 6.3 && z > -10.3 && z < 6.3) || (x > -2.3 && x < 2.3 && z > 5.9 && z < 9.8);
+    for (let i = 0; i < N; i++) {
+      let x, z;
+      do { x = -14 + Math.random() * 28; z = -14 + Math.random() * 32; } while (inside(x, z));
+      const y = Math.random() * 9;
+      pos.set([x, y, z, x + 0.02, y - 0.35, z], i * 6); seed[i] = 6 + Math.random() * 3;
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const m = new THREE.LineBasicMaterial({ color: 0x9fb4c8, transparent: true, opacity: 0.35, depthWrite: false });
+    this.rainFx = new THREE.LineSegments(g, m); this.rainFx.frustumCulled = false; this.rainFx.visible = false;
+    this.rainSpeed = seed;
+    this.scene.add(this.rainFx);
+  }
+  updateRain(dt) {
+    const a = this.rainFx.geometry.attributes.position, p = a.array;
+    for (let i = 0; i < this.rainSpeed.length; i++) {
+      const k = i * 6, v = this.rainSpeed[i] * dt;
+      p[k + 1] -= v; p[k + 4] -= v; p[k] += v * 0.05; p[k + 3] += v * 0.05;
+      if (p[k + 4] < 0) { const y = 8 + Math.random(); p[k + 1] = y; p[k + 4] = y - 0.35; }
+    }
+    a.needsUpdate = true;
+  }
+
+  // only the N most relevant point lights are switched on (nearest/brightest to the view) — a fixed count keeps shaders stable
+  collectLights() {
+    this.pLights = [];
+    this.scene.traverse(o => { if (o.isPointLight) this.pLights.push(o); });
+    this.lightBudget = this.isTouch ? 6 : 8;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
+    this._v = new THREE.Vector3();
+  }
+  updateLightPool(dt, must) {
+    this._lpT = (this._lpT || 0) - dt;
+    if (this._lpT > 0 && !this._lpDirty) return;
+    this._lpT = 0.2; this._lpDirty = false;
+    const cp = this.activeCam.position;
+    const scored = this.pLights.map(l => {
+      const on = l.intensity > 0.01 && (!l.parent || l.parent.visible !== false);
+      let sc = on ? l.getWorldPosition(this._v).distanceTo(cp) / Math.sqrt(l.intensity + 0.2) : 1e6 + Math.random();
+      if (l === must) sc = -1;
+      return [sc, l];
+    }).sort((a, b) => a[0] - b[0]);
+    scored.forEach(([, l], i) => { l.visible = i < this.lightBudget; });
+  }
+
+  // night-2 systems: generator power, frozen camera feeds, the storm
+  updateNightSystems(dt, t) {
+    const N = this.night;
+    if (N.power && !this.powerOut) {
+      let d = 0.045 + (this.monitorUp ? 0.07 : 0) + (this.ir && this.monitorUp ? 0.22 : 0) + (this.flashOn ? 0.12 : 0) + (this.holding.radio ? 0.35 : 0) + (this.holding.valve ? 0.3 : 0);
+      this.power = Math.max(0, this.power - d * dt);
+      if (this.power < 20 && !this._pw20) { this._pw20 = true; this.subtitle('เครื่องปั่นไฟเหลือ <b>ไม่ถึง 20%</b>... ประหยัดไฟ!', 3.5); }
+      if (this.power <= 0) {
+        this.powerOut = true; this.ir = false; $('bIR').classList.remove('on');
+        for (const id in this.world.lights) this.world.lights[id].dead = 9999;
+        this.audio.stinger(0.45); this.audio.hum && this.audio.hum.off();
+        this.subtitle('...เครื่องปั่นไฟดับ <b>ทุกอย่างมืดสนิท</b> — ได้ยินเสียงฝาฝ้าเปิด', 5);
+        this.father.level = Math.min(this.father.level, 0.15);
+      }
+    }
+    if (this.powerOut) this.father.level = Math.max(0, this.father.level - dt * 0.012);
+    // frozen feeds: a camera keeps showing an old picture while something happens behind it
+    if (N.freeze) {
+      this.freezeT -= dt;
+      if (this.freezeT <= 0 && this.hourF > 0.3) {
+        this.freezeT = Math.max(38, 75 - this.diff * 7) * (0.8 + Math.random() * 0.4);
+        const pool = CAMS.filter(c => (!c.night || c.night <= N.n) && !this.frozen[c.id] && !(this.monitorUp && this.cam === c.id) && c.id !== 'attic');
+        if (pool.length) this.freezeCam(pool[Math.floor(Math.random() * pool.length)].id);
+      }
+      for (const id in this.frozen) { this.frozen[id].age += dt; if (this.frozen[id].age > 40) this.addSanity(-0.12 * dt); }
+    }
+    // storm: lightning flashes then thunder
+    if (N.rain) {
+      this.boltT -= dt;
+      if (this.boltT <= 0) {
+        this.boltT = 14 + Math.random() * 26;
+        const dist = Math.random();
+        this.flash = 1; this._flash2 = 0.18 + Math.random() * 0.12;
+        this.audio.thunder(dist);
+        if (Math.random() < 0.5) this.world.lights[['living', 'hall', 'kitchen', 'master'][Math.floor(Math.random() * 4)]].flicker = 0.4;
+      }
+    }
+  }
+
+  freezeCam(id) {
+    const cam = this.cams[id];
+    const w = Math.max(2, Math.round(innerWidth * this.pr * 0.75)), h = Math.max(2, Math.round(innerHeight * this.pr * 0.75));
+    const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType });
+    const r = this.renderer;
+    r.shadowMap.needsUpdate = true;
+    r.setRenderTarget(rt); r.render(this.scene, cam); r.setRenderTarget(null);
+    this.frozen[id] = { rt, age: 0, stamp: $('stamp').textContent };
+    // something changes behind the stale picture
+    if (Math.random() < 0.75) this.anomalies.trySpawn(id);
+    this.hint('frozen', 'กล้องบางตัว<b>ภาพค้าง</b> — สังเกต<b>เวลาที่ไม่เดิน</b> พัดลมที่ไม่หมุน แล้วกด <b>รายงาน → ภาพค้าง</b>', 9);
+  }
+
   updateSanity(dt) {
     const act = this.anomalies.active;
     let drain = 0;
@@ -655,6 +828,8 @@ class Game {
     $('sanityBar').style.width = this.sanity + '%';
     $('sanityBar').classList.toggle('low', this.sanity < 35);
     $('irBar').style.width = this.irBattery + '%';
+    $('powerBar').style.width = this.power + '%';
+    $('powerBar').classList.toggle('low', this.power < 20);
     const lv = this.father.level;
     const br = $('bRadio');
     br.style.setProperty('--l', lv.toFixed(3));
@@ -669,6 +844,7 @@ class Game {
     const s = Math.floor(this.time % 60), m = Math.floor(this.time / 60) % 60;
     $('stamp').textContent = this.phase === 'memorize' ? `14/07/2540 ${this.clockText()}:${String(Math.floor(((MEMO_TIME - this.memoT) * 40) % 60)).padStart(2, '0')}` : `15/07/2540 ${this.clockText()}:${String(Math.floor((this.time * 30) % 60)).padStart(2, '0')}`;
     void s; void m;
+    if (this.frozenView) $('stamp').textContent = this.frozen[this.cam].stamp;
     if (DEBUG) $('debug').textContent = `pr ${this.pr.toFixed(2)} ao ${this.ao.enabled} | fps ${Math.round(1 / this._dt)} | ${this.anomalies.active.map(a => a.id + '@' + a.room).join(',')} | g ${this.grandma.state}:${this.grandma.room} b ${this.boy.state}${this.boy.spot ? ':' + this.boy.spot.room : ''} m ${this.mother.state} f ${this.father.level.toFixed(2)}`;
   }
 
@@ -690,7 +866,7 @@ class Game {
     u.uVig.value = fear;
     u.uDistort.value = Math.max(0, insanity - 0.45) * 1.5 + P.stare * 1.4 + P.glitch + (this.anomalies.active.length >= 4 ? 0.3 : 0);
     u.uRed.value = Math.min(1, P.red * 0.7 + P.stare * 0.35);
-    u.uGrain.value = 0.04 + fear * 0.04;
+    u.uGrain.value = 0.025 + fear * 0.035;
     u.uDawn.value = P.dawn;
     this.audio.started && this.audio.setCrickets(fear > 0.45 ? 0 : 1);
   }
@@ -740,6 +916,18 @@ class Game {
     this.world.updateLights(dt, rt, globalDim);
     const cam = this.phase === 'menu' ? this.cams.living : this.activeCam;
     this.renderPass.camera = cam; this.ao.camera = cam;
+    const fz = this.phase !== 'menu' && this.frozenView;
+    this.texPass.enabled = fz; this.renderPass.enabled = !fz;
+    if (fz) this.texPass.map = this.frozen[this.cam].rt.texture;
+    this.ao.enabled = this.aoWanted && !fz;
+    // lightning: double flash on the moon & sky light
+    if (this.flash > 0 || this._flash2 > 0) {
+      this.flash = Math.max(0, this.flash - dt * 9);
+      if (this.flash <= 0 && this._flash2 > 0) { this._flash2 -= dt; if (this._flash2 <= 0) this.flash = 0.7; }
+      this.world.moon.intensity = 0.55 + this.flash * 9; this.world.hemi.intensity = 0.5 + this.flash * 2.5;
+      this._shDirty = true;
+    }
+    if (this.rainFx.visible) this.updateRain(dt, cam);
     if (this.audio.started) {
       this.audio.updateListener(cam);
       if (live) this.audio.ambientTick(dt, this.audio.fear || 0);

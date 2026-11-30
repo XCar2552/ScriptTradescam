@@ -101,6 +101,7 @@ export class AudioEngine {
     this.micLP.frequency.setTargetAtTime(cctv ? 5200 : 18000, t, 0.05);
     this.sfx.gain.setTargetAtTime(cctv ? 1.25 : 0.35, t, 0.1);   // from the office the house is muffled & distant
     this.hum && this.hum.set(cctv);
+    this.rainMode(cctv);
   }
 
   camSwitch() {
@@ -541,6 +542,103 @@ export class AudioEngine {
       const g = ctx.createGain(); this.env(g, t, 0.01, 0.04, 0.14);
       o.connect(g).connect(this.amb); o.start(t); o.stop(t + 0.2);
     }
+  }
+
+  // slippers dragging across wooden boards between two points (heard through the camera mics)
+  shuffleSteps(from, to, n = 6) {
+    const ctx = this.ctx;
+    for (let i = 0; i < n; i++) {
+      const k = i / Math.max(1, n - 1);
+      const pos = { x: from.x + (to.x - from.x) * k, y: 0.05, z: from.z + (to.z - from.z) * k };
+      const t = this.t + i * (0.42 + Math.random() * 0.12);
+      const out = this.out(pos, 1.6, 1.1);
+      // scuff: band-limited noise sweep
+      const nz = this.noise('white', false);
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.2;
+      bp.frequency.setValueAtTime(900 + Math.random() * 400, t); bp.frequency.linearRampToValueAtTime(500, t + 0.22);
+      const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.22, t + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+      nz.connect(bp).connect(g).connect(out); nz.start(t); nz.stop(t + 0.3);
+      // board: short resonant knock
+      const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.setValueAtTime(150 + Math.random() * 40, t + 0.02); o.frequency.exponentialRampToValueAtTime(80, t + 0.15);
+      const og = ctx.createGain(); this.env(og, t + 0.02, 0.004, 0.25, 0.16);
+      o.connect(og).connect(out); o.start(t + 0.02); o.stop(t + 0.22);
+      if (Math.random() < 0.35) setTimeout(() => this.started && this.creak(pos, 0.12 + Math.random() * 0.1), (t - this.t) * 1000);
+    }
+  }
+
+  // door handle being tried from the other side
+  rattle(pos, vol = 0.5) {
+    const ctx = this.ctx;
+    const out = this.out(pos, 1, 1);
+    const n = 5 + Math.floor(Math.random() * 6);
+    for (let i = 0; i < n; i++) {
+      const t = this.t + i * (0.055 + Math.random() * 0.05);
+      for (const f of [2300 + Math.random() * 500, 3900 + Math.random() * 800, 6100]) {
+        const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = f;
+        const g = ctx.createGain(); this.env(g, t, 0.001, vol * 0.06, 0.05);
+        o.connect(g).connect(out); o.start(t); o.stop(t + 0.07);
+      }
+      const nz = this.noise('white', false); const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 2500;
+      const ng = ctx.createGain(); this.env(ng, t, 0.001, vol * 0.25, 0.03);
+      nz.connect(hp).connect(ng).connect(out); nz.start(t); nz.stop(t + 0.05);
+    }
+    this.knock(pos, 1, vol * 0.4);
+  }
+
+  // something breathing close behind the player
+  breath(vol = 0.25) {
+    const ctx = this.ctx, t = this.t;
+    const p = this.ctx.createStereoPanner ? this.ctx.createStereoPanner() : null;
+    if (p) p.pan.value = Math.random() < 0.5 ? -0.7 : 0.7;
+    const dest = p ? (p.connect(this.direct), p) : this.direct;
+    for (let k = 0; k < 2; k++) {
+      const t0 = t + k * 1.5, inhale = k === 0;
+      const n = this.noise('white', false);
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 0.9;
+      bp.frequency.setValueAtTime(inhale ? 900 : 650, t0); bp.frequency.linearRampToValueAtTime(inhale ? 1500 : 450, t0 + 1.1);
+      const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t0); g.gain.linearRampToValueAtTime(vol * (inhale ? 0.6 : 1), t0 + 0.45); g.gain.linearRampToValueAtTime(0.0001, t0 + 1.25);
+      n.connect(bp).connect(g).connect(dest); n.start(t0); n.stop(t0 + 1.3);
+    }
+  }
+
+  // tropical storm: rain on the tin roof + gutters; louder in the office than through the mics
+  startRain() {
+    if (this.rain) return;
+    const ctx = this.ctx;
+    const g = ctx.createGain(); g.gain.value = 0;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 7000;
+    g.connect(lp).connect(this.master);
+    const n1 = this.noise('white'); const b1 = ctx.createBiquadFilter(); b1.type = 'bandpass'; b1.frequency.value = 3200; b1.Q.value = 0.4;
+    const g1 = ctx.createGain(); g1.gain.value = 0.16; n1.connect(b1).connect(g1).connect(g); n1.start();
+    const n2 = this.noise('brown'); const b2 = ctx.createBiquadFilter(); b2.type = 'lowpass'; b2.frequency.value = 500;
+    const g2 = ctx.createGain(); g2.gain.value = 0.22; n2.connect(b2).connect(g2).connect(g); n2.start();
+    const drops = () => {
+      if (!this.rain) return;
+      const t = this.t;
+      for (let i = 0; i < 3; i++) {
+        const tt = t + Math.random() * 0.12;
+        const o = ctx.createOscillator(); o.type = 'sine'; const f = 1800 + Math.random() * 2600;
+        o.frequency.setValueAtTime(f, tt); o.frequency.exponentialRampToValueAtTime(f * 0.6, tt + 0.03);
+        const og = ctx.createGain(); this.env(og, tt, 0.001, 0.03 + Math.random() * 0.04, 0.04);
+        o.connect(og).connect(g); o.start(tt); o.stop(tt + 0.06);
+      }
+      setTimeout(drops, 40 + Math.random() * 80);
+    };
+    this.rain = { gain: g, lp };
+    drops();
+    g.gain.setTargetAtTime(1, this.t, 3);
+  }
+  rainMode(cctv) { if (!this.rain) return; this.rain.gain.gain.setTargetAtTime(cctv ? 0.45 : 1, this.t, 0.15); this.rain.lp.frequency.setTargetAtTime(cctv ? 2200 : 7000, this.t, 0.15); }
+
+  thunder(dist = 1) {
+    const ctx = this.ctx, t = this.t + 0.3 + dist * 2.2;
+    const n = this.noise('brown', false);
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(dist < 0.4 ? 900 : 300, t); lp.frequency.exponentialRampToValueAtTime(80, t + 4);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(1.1 - dist * 0.5, t + 0.08 + dist * 0.4);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 4.5);
+    n.connect(lp).connect(g).connect(this.master); n.start(t); n.stop(t + 4.6);
+    if (dist < 0.4) { const c = this.noise('white', false); const cg = ctx.createGain(); this.env(cg, t, 0.002, 0.5, 0.35); const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1500; c.connect(hp).connect(cg).connect(this.master); c.start(t); c.stop(t + 0.4); }
+    this.boom(0.5 - dist * 0.3);
   }
 
   // ---------------- LOOPS ----------------

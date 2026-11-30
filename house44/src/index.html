@@ -194,6 +194,15 @@ body.touch #camLabel small{display:none}
   body.touch #pauseBtn{top:calc(max(8px,env(safe-area-inset-top)) + 22px);left:max(12px,env(safe-area-inset-left));width:28px;height:28px}
   body.touch #fsBtn{top:calc(max(8px,env(safe-area-inset-top)) + 22px);left:calc(max(12px,env(safe-area-inset-left)) + 36px);width:28px;height:28px}
 }
+/* nights */
+.nsel{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 2px}
+.nsel button{background:var(--glass-2);border:1px solid var(--line);color:var(--dim);border-radius:999px;padding:8px 14px;font:400 13px var(--f-ui);cursor:pointer}
+.nsel button.on{color:var(--ink);border-color:var(--blood);background:rgba(192,57,43,.18)}
+.nsel .lock{color:#b9876f}
+body:not(.night2) .mroom.attic, body:not(.night2) .type.n2, body:not(.night2) .n2m{display:none}
+.mroom.attic{border-style:dashed;border-color:rgba(159,212,255,.45)}
+#powerBar{background:#ffcf7a}#powerBar.low{background:var(--blood);animation:pulse 1s infinite}
+#start:disabled{opacity:.6;cursor:wait}
 @media (prefers-reduced-motion:reduce){#title,.cbtn.warn,#rotate .ph{animation:none}}
 </style>
 </head>
@@ -205,7 +214,7 @@ body.touch #camLabel small{display:none}
   <div class="top">
     <div id="camLabel"><span><span class="rec">●</span> REC <span id="camName">CAM 1 — ห้องนั่งเล่น</span></span><small id="stamp">14/07/2540 23:59:00</small></div>
     <div id="clock"><div id="clockTime">23:00</div><div id="clockHour">ห้าทุ่ม</div>
-      <div id="meters">สติ<div class="meter"><i id="sanityBar" style="width:100%"></i></div>อินฟราเรด<div class="meter"><i id="irBar" style="width:100%"></i></div></div>
+      <div id="meters">สติ<div class="meter"><i id="sanityBar" style="width:100%"></i></div>อินฟราเรด<div class="meter"><i id="irBar" style="width:100%"></i></div><span class="n2m">ไฟฟ้า (เครื่องปั่นไฟ)<div class="meter"><i id="powerBar" style="width:100%"></i></div></span></div>
     </div>
   </div>
   <button class="cbtn ia" id="pauseBtn" aria-label="พักเกม"><span class="ic"></span></button>
@@ -243,6 +252,7 @@ body.touch #camLabel small{display:none}
     <div id="chapter"></div>
     <div id="intro"></div>
     <div class="paper"><h3>กฎการเฝ้าบ้าน</h3><ol id="rules"></ol></div>
+    <div class="nsel"><button data-night="1" class="on">คืนที่ 1 · เรือนไม้ริมคลอง</button><button data-night="2">คืนที่ 2 · ฝ้าเพดาน <span class="lock">— ยากกว่า</span></button></div>
     <div class="menu-actions">
       <button id="start">เริ่มเฝ้ากล้อง</button>
       <div class="qsel">ภาพ <button data-q="auto" class="on">อัตโนมัติ</button><button data-q="ultra">สวยสุด</button><button data-q="smooth">ลื่นสุด</button></div>

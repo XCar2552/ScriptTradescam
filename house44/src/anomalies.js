@@ -33,22 +33,22 @@ export class AnomalyManager {
       apply: () => { R.painting.mesh.material.map = R.painting.tex.figure; R.painting.mesh.material.needsUpdate = true; },
       revert: () => { R.painting.mesh.material.map = R.painting.tex.normal; R.painting.mesh.material.needsUpdate = true; } });
     // 4. นาฬิกาเดินถอยหลัง
-    this.add({ id: 'clock', type: 'device', name: 'นาฬิกาเดินถอยหลัง', room: 'living', pos: R.clock.pos,
-      apply: () => { R.clock.reverse = true; }, revert: () => { R.clock.reverse = false; } });
+    this.add({ id: 'clock', type: 'moved', name: 'นาฬิกาตั้งพื้นเอียง', room: 'living', pos: R.clock.pos,
+      apply: () => { R.clock.group.rotation.z = 0.2; R.clock.group.position.x = 2.45; }, revert: () => { R.clock.group.rotation.z = 0; R.clock.group.position.x = 2.6; } });
     // 5. เก้าอี้หันหน้าเข้ากำแพง
     const ch = R.radioChair, chRot = ch.rotation.y, chPos = ch.position.clone();
     this.add({ id: 'chair', type: 'moved', name: 'เก้าอี้หันเข้าหากำแพง', room: 'living', pos: V(chPos.x, 0.6, chPos.z),
-      apply: () => { ch.rotation.y = 0; ch.position.set(-3.3, 0, -0.9); }, revert: () => { ch.rotation.y = chRot; ch.position.copy(chPos); } });
+      apply: () => { ch.rotation.y = Math.PI; ch.position.set(-1.5, 0, -1.4); }, revert: () => { ch.rotation.y = chRot; ch.position.copy(chPos); } });
     // 6. ทีวีเปิดเอง
     const st = TX.staticCanvas();
-    const tvLight = new THREE.PointLight(0x9ab0ff, 0, 4, 2); tvLight.position.set(3.0, 0.9, 2.2); s.add(tvLight);
+    const tvLight = new THREE.PointLight(0x9ab0ff, 0, 4, 2); tvLight.position.set(3.1, 0.9, 2.2); s.add(tvLight);
     this.tv = { st, light: tvLight, on: false };
     this.add({ id: 'tv', type: 'device', name: 'ทีวีเปิดเอง', room: 'living', pos: V(3.4, 0.85, 2.2),
-      apply: () => { this.tv.on = true; R.tvScreen.material.map = st.tex; R.tvScreen.material.emissiveMap = st.tex; R.tvScreen.material.emissive.set(0xffffff); R.tvScreen.material.emissiveIntensity = 1.4; R.tvScreen.material.needsUpdate = true; this.tvSound = this.g.audio.started && this.g.audio.loopSource(V(3.4, 0.85, 2.2), (gn) => { const n = this.g.audio.noise('white'); const bp = this.g.audio.ctx.createBiquadFilter(); bp.type = 'highpass'; bp.frequency.value = 1500; n.connect(bp).connect(gn); n.start(); }); this.tvSound && this.tvSound.set(0.05); },
-      revert: () => { this.tv.on = false; R.tvScreen.material.map = null; R.tvScreen.material.emissiveMap = null; R.tvScreen.material.emissive.set(0x000000); R.tvScreen.material.needsUpdate = true; tvLight.intensity = 0; if (this.tvSound) { this.tvSound.set(0, 0.05); this.tvSound = null; } } });
+      apply: () => { this.tv.on = true; R.tvScreen.visible = true; R.tvScreen.material.map = st.tex; R.tvScreen.material.emissiveMap = st.tex; R.tvScreen.material.emissive.set(0xffffff); R.tvScreen.material.emissiveIntensity = 1.4; R.tvScreen.material.needsUpdate = true; this.tvSound = this.g.audio.started && this.g.audio.loopSource(V(3.4, 0.85, 2.2), (gn) => { const n = this.g.audio.noise('white'); const bp = this.g.audio.ctx.createBiquadFilter(); bp.type = 'highpass'; bp.frequency.value = 1500; n.connect(bp).connect(gn); n.start(); }); this.tvSound && this.tvSound.set(0.05); },
+      revert: () => { this.tv.on = false; R.tvScreen.visible = false; R.tvScreen.material.map = null; R.tvScreen.material.emissiveMap = null; R.tvScreen.material.emissive.set(0x000000); R.tvScreen.material.needsUpdate = true; tvLight.intensity = 0; if (this.tvSound) { this.tvSound.set(0, 0.05); this.tvSound = null; } } });
     // 7. ตุ๊กตานั่งบนโซฟา
-    const doll = makeDoll(); doll.position.set(-0.45, 0.54, 2.6); doll.rotation.y = Math.PI / 2; doll.visible = false; s.add(doll);
-    this.add({ id: 'doll', type: 'extra', name: 'ตุ๊กตานั่งบนโซฟา', room: 'living', pos: V(-0.45, 0.7, 2.6),
+    const doll = makeDoll(); doll.position.set(-0.7, 0.47, 2.65); doll.rotation.y = Math.PI / 2; doll.visible = false; s.add(doll);
+    this.add({ id: 'doll', type: 'extra', name: 'ตุ๊กตานั่งบนโซฟา', room: 'living', pos: V(-0.7, 0.7, 2.65),
       apply: () => { doll.visible = true; }, revert: () => { doll.visible = false; } });
     // 8. รอยมือที่หน้าต่าง
     const hpTex = TX.handprints();
@@ -141,6 +141,7 @@ export class AnomalyManager {
       irOnly: true, apply: () => { fp.userData.on = true; }, revert: () => { fp.userData.on = false; fp.visible = false; } });
     this.irMeshes.push(fp);
     this.defineMore(V, w, s, R);
+    this.defineAttic(V, w, s, R);
   }
 
   defineMore(V, w, s, R) {
@@ -176,18 +177,32 @@ export class AnomalyManager {
     this.add({ id: 'window_face', type: 'entity', name: 'ใบหน้าที่หน้าต่างครัว', room: 'kitchen', pos: V(-10.0, 1.55, 1.8), apply: () => { wf.visible = true; }, revert: () => { wf.visible = false; } });
   }
 
+  defineAttic(V, w, s, R) {
+    const Y = R.atticShoes.y - 0.05;
+    const doll = makeDoll(); doll.position.set(-3.4, Y + 0.12, -7.3); doll.rotation.y = 0.4; doll.scale.setScalar(1.3); doll.visible = false; s.add(doll);
+    this.add({ id: 'attic_doll', night: 2, type: 'extra', name: 'ตุ๊กตาบนที่นอนในฝ้า', room: 'attic', pos: V(-3.4, Y + 0.4, -7.3), apply: () => { doll.visible = true; }, revert: () => { doll.visible = false; } });
+    const lump = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.95, 6, 12), w.M.blanket); lump.rotation.x = Math.PI / 2; lump.position.set(-3.6, Y + 0.22, -7.5); lump.scale.set(1, 1, 0.7); lump.visible = false; s.add(lump);
+    this.add({ id: 'attic_lump', night: 2, type: 'entity', name: 'มีคนนอนอยู่บนที่นอนในฝ้า', room: 'attic', pos: V(-3.6, Y + 0.3, -7.5), apply: () => { lump.visible = true; }, revert: () => { lump.visible = false; } });
+    this.add({ id: 'attic_red', night: 2, type: 'device', name: 'หลอดไฟบนฝ้าเป็นสีแดง', room: 'attic', pos: V(-0.4, Y + 1.6, -3.6), apply: () => { w.setLightColor('attic', 0xff1a0a); }, revert: () => { w.setLightColor('attic', null); } });
+    const sp = R.atticShoes;
+    this.add({ id: 'attic_shoes', night: 2, type: 'missing', name: 'รองเท้าเด็กบนฝ้าหายไป', room: 'attic', pos: sp.clone(), apply: () => { this.atticShoes.forEach(m => m.visible = false); }, revert: () => { this.atticShoes.forEach(m => m.visible = true); } });
+    this.atticShoes = [];
+    s.traverse(o => { if (o.isMesh && o.geometry && o.geometry.parameters && Math.abs(o.position.z - sp.z) < 0.05 && Math.abs(o.position.y - sp.y + 0.02) < 0.05) this.atticShoes.push(o); });
+  }
+
   spawnInterval() {
-    const h = this.g.hourF;
+    const h = this.g.diff;
     return Math.max(15, 34 - h * 4.2) * (0.75 + Math.random() * 0.5);
   }
 
-  trySpawn() {
-    const cands = this.list.filter(a => !a.active
+  trySpawn(forceRoom) {
+    const n = this.g.night.n;
+    const cands = this.list.filter(a => !a.active && (!a.night || a.night <= n) && (!forceRoom || a.room === forceRoom)
       && !(a.conflicts && a.conflicts.some(id => this.list.find(b => b.id === id).active))
       && !this.list.some(b => b.active && b.conflicts && b.conflicts.includes(a.id))
-      && !(this.g.monitorUp && this.g.cam === a.room));
+      && (forceRoom || !(this.g.monitorUp && this.g.cam === a.room)));
     // prefer cameras the player hasn't looked at recently
-    let pool = cands.filter(a => (this.g.lastSeen[a.room] || 0) < this.g.time - 6);
+    let pool = forceRoom ? cands : cands.filter(a => (this.g.lastSeen[a.room] || 0) < this.g.time - 6);
     if (!pool.length) pool = cands;
     if (!pool.length) return false;
     const a = pool[Math.floor(Math.random() * pool.length)];
