@@ -2,3 +2,4 @@ node_modules/
 dist/web/artifact.html
 raw_assets/
 tools/preview/preview.bundle.js
+dist/*.zip
